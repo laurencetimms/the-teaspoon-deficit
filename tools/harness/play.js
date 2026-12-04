@@ -60,6 +60,7 @@ function mind(S, c, P){
 
 /* ---------- choosing progress moves ---------- */
 function buildWant(S, c, id){
+  if (G.stg(S) >= 3 && !G.BLD[id].st && !['locker','nook','shelf','lamp'].includes(id)) return 0;   /* the rock's buildings are no use out here */
   const nb = k => S.b[k] || 0, pop = S.crew.length;
   if (HOUSING.includes(id)) return 3.2;
   if (id == 'bed') return S.r.lichen > 0.4*c.caps.lichen || nb('bed') < 4 ? 2 : 0;
@@ -67,11 +68,15 @@ function buildWant(S, c, id){
   if (id == 'nook' || id == 'shelf') return S.r.notions > 0.8*c.caps.notions ? 3.4 : 0.5;
   if (id == 'press') return c.demand < c.scrapIn*0.6 + 0.3 ? 2.5 : 0;
   if (id == 'antenna') return nb('antenna') < 3 ? 2.6 : 0;
+  if (['thruster','sail','pod','claim','foundry'].includes(id)) return 3;
+  if (id == 'submind') return 2.8;
+  if (id == 'patchbay') return nb('patchbay') < 4 ? 2.6 : 0;
+  if (id == 'lamp') return c.seasonM < 1 || S.r.lichen < 0.3*c.caps.lichen ? 2.8 : 0;
   return nb(id) < 2 + pop/10 ? 2 : 0;
 }
 function score(S, c, a, P){
   let s = 0;
-  if (a.kind == 'research') s = 4; else if (a.kind == 'project') s = a.id == 'p:engine' ? 9 : 3.6; else if (a.kind == 'upgrade') s = 3; else if (a.kind == 'build') s = buildWant(S, c, a.id.slice(2)); else if (a.kind == 'ending') s = P.wantEnding ? 5 : -1;
+  if (a.kind == 'research') s = 4; else if (a.kind == 'project') s = ['p:engine','p:orbit','p:ladle'].includes(a.id) ? 9 : 3.6; else if (a.kind == 'upgrade') s = 3; else if (a.kind == 'build') s = buildWant(S, c, a.id.slice(2)); else if (a.kind == 'ending') s = P.wantEnding ? 5 : -1;
   if (P.mindFirst && (a.kind == 'project')) s += 2;
   if (!P.fuzz && G.inCrisis(S) && a.kind == 'upgrade' && (a.cost.plate||0) > 0 && G.actions(S).some(x => /^p:(thruster|burn|charter|petition)$/.test(x.id) && !x.can)) s -= 2.5;   /* a diligent player keeps plate for the way out */
   if (!P.fuzz && G.inCrisis(S)) { const id = a.id.slice(2), A = G.arc(S);
@@ -95,17 +100,35 @@ function unblock(S, c, P, want){
     } }
   if (!P.fuzz && (S.b.press||0) > 0) S.share = saving && S.r.spoons > 3000 && Math.random() < 0.7 ? 0 : 0.5;
 }
+/* stages two to four: steer the ship, split the swarm, set the doctrine, answer the last question */
+function stagePlay(S, P, c){
+  const n = G.stg(S);
+  if (n == 2) { const v = G.vo(S);
+    const want = v.hull < 35 ? 0 : (S.done.throttle && v.hull > 60 && S.r.scrap > 0.3*c.caps.scrap) ? 2 : (S.r.scrap > 0.05*c.caps.scrap || v.hull > 50) ? 1 : 0;
+    if (v.thr != want && !P.fuzz) G.setThrottle(S, want);
+    if (v.hull < 45 && S.r.plate > 200) G.patchHull(S);
+    if (v.enc != null) G.encChoose(S, P.fuzz ? (Math.random() < 0.5 ? 0 : 1) : (v.hull < 40 && /hull/.test(G.ENC[v.enc].a[1]) ? 1 : (P.story === 1 ? 1 : 0)));
+    if (S.done.eva && !P.noDuty && G.team(S,'hull').length < Math.min(25, S.crew.length*0.08)) G.setDuty(S, 'hull', 1);
+    if (S.done.navcomp && S.mind.task != 'navigate' && S.done.sparework) G.setTask(S, 'navigate'); }
+  if (n == 3 && !P.fuzz) { const D = G.drawCalc(S, c), W = G.dwr(S);
+    const build = (S.r.girder||0) < 2000 || W.sw < 0.9*D.swCap ? 0.3 : 0.15;
+    const forge = (S.r.ore||0) > 4000 ? 0.55 : 0.4; G.setAllocTo(S, {build, forge, mine:Math.max(0.1, 1 - build - forge)}); }
+  if (n == 4 && !P.fuzz) { const g = G.gal(S), full = g.L > 0.5*g.sys*2e6, fk = g.F/Math.max(1, g.L);
+    const persuade = fk > 0.04 ? 0.25 : fk > 0.01 ? 0.1 : 0, serve = g.L > 1e15 ? 0.55 : g.L > 1e11 ? 0.25 : 0.05;
+    G.setDocTo(S, full ? {explore:0.55, rep:0.3, serve, persuade} : {rep:0.65, explore:0.25, serve, persuade});
+    if (g.last && !S.ended) G.lastChoose(S, P.lastChoice || 'give'); }
+}
 function decide(S, P, ctx){
   let c = G.calc(S);
   if (P.hoarder && !Object.keys(c.caps).some(r => isFinite(c.caps[r]) && S.r[r] > 0.9*c.caps[r]) && !S.st.cur && S.mp < 1) { feed(S, c, P); return; }
-  feed(S, c, P); duties(S, P); story(S, P); mind(S, c, P);
+  feed(S, c, P); duties(S, P); story(S, P); mind(S, c, P); if (G.stg(S) >= 2) stagePlay(S, P, c);
   for (const r of CRAFTED) if (G.CRAFT[r].req(S)) S.keep[r] = {plate:60,wire:30,spring:15,gear:40,lens:12,ledger:8,tea:30}[r];
   if (G.CRAFT.plate.req(S) && S.r.plate < 200 && S.r.scrap > 0.6*c.caps.scrap) ctx.act('c:plate', () => G.craft(S, 'plate', Math.floor((S.r.scrap - 0.3*c.caps.scrap)/50)));
   if (S.comet > 0 && (P.fuzz || Math.random() < 0.6)) ctx.act('obs', () => G.observe(S));
   if (S.done.brewing && S.fest <= 0 && S.accord < 70) G.festival(S);
   const L = G.actions(S);
   if (P.fuzz) { for (let k = 0; k < 3; k++) { const ok = L.filter(a => a.can && a.kind != 'job' && a.kind != 'duty'); if (!ok.length) break; const a = ok[Math.floor(Math.random()*ok.length)]; if (P.noTrade && a.kind == 'trade') continue; ctx.act(a.id, a.run); } return; }
-  const scored = L.filter(a => ['research','project','upgrade','build','ending'].includes(a.kind)).map(a => ({a, s: score(S, c, a, P) + Math.random()*0.3})).filter(x => x.s > 0).sort((x,y) => y.s - x.s);
+  const scored = L.filter(a => ['research','project','upgrade','build','ending'].includes(a.kind)).map(a => ({a, s0: score(S, c, a, P)})).filter(x => x.s0 > 0).map(x => ({a:x.a, s:x.s0 + Math.random()*0.3})).sort((x,y) => y.s - x.s);
   let n = 0; for (const x of scored) { if (n >= 4) break; if (x.a.can) { ctx.act(x.a.id, x.a.run); n++; } }
   unblock(S, c, P, scored.filter(x => !x.a.can).map(x => x.a));
   if (!P.noTrade && S.hails >= 2 && S.r.grit < 6 && (S.b.antenna||0) >= 1) G.trade(S, 'choir');
@@ -136,7 +159,8 @@ function playLife(name, seed, opt){
   G.setSeed(seed); const rng = (() => { let a = seed*7919 >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
   Math.random = rng; // the bots' own choices replay too
   G.setM(G.newMeta()); G.setHook(() => {});
-  const S = G.newState('');
+  const S = opt.start ? JSON.parse(JSON.stringify(opt.start)) : G.newState('');
+  if (opt.onStage) { let seenSt = S.stage||1; opt._stw = () => { if ((S.stage||1) != seenSt) { seenSt = S.stage; opt.onStage(S, seenSt); } }; }
   const R = {player:name, label:P.label, desc:P.desc, expectFail:P.expectFail||null, route:P.route, seed, firsts:[], flags:[], series:[], acts:{}, waste:{}, idleMind:0, samples:0, finished:false, tEnd:null, wall:0};
   const seen = new Set(), flagged = new Set(), hist = [], walls = {}, peak = {}, spent = {};
   let dlStart = 0, lastNew = 0, lastNewWall = 0, win = {t:0, acts:{}, hand:0, auto:0}, noReach = 0, sessionsQuiet = 0, wall = 0;
@@ -149,7 +173,7 @@ function playLife(name, seed, opt){
     for (const id of ids) if (!seen.has(id)) { seen.add(id); R.firsts.push([S.age, id, wall]); lastNew = S.age; lastNewWall = wall; sessionsQuiet = 0; }
   };
   const sample = () => {
-    if (opt.onSample) opt.onSample(S, G.calc(S));
+    if (opt.onSample) opt.onSample(S, G.calc(S)); if (opt._stw) opt._stw();
     { const A = G.arc(S); if (A.ph >= 1 && R.mid == null) { R.mid = S.age; R.midWall = wall; } if (A.ph == 3 && R.resT == null) { R.resT = S.age; R.resWall = wall; }
       if (A.ph == 2 && A.ct > 4*3600) flag('crisis', A.route, 'The ' + (A.route == 'trust' ? 'Long Dark' : 'Quota') + ' has gone on for more than four hours of play without being resolved. ' + A.lost + ' crew lost so far, strain ' + Math.round(A.strain) + '%.');
       if (A.ph == 1 && S.age - (R.mid||S.age) > 1800) flag('crisis', 'undecided', 'The Bureau\'s directive has gone unanswered for half an hour.'); }
@@ -168,7 +192,7 @@ function playLife(name, seed, opt){
     for (const a of cand) { if (a.can) continue; const [e, why] = eta(S, c, rate, a, peak, spent); if (e < 6*3600) reach = true; else blockers.push(a.id.replace(/^\w+:/, '') + ': ' + (why || 'more than six hours away')); }
     const decisions = nowNew.length + (S.st.cur ? 1 : 0) + (S.mind.offer ? 1 : 0);
     if (R.samples % 10 == 0) R.series.push({t:S.age, wall, made:S.made, pop:S.crew.length, nodes:S.mind.nodes.length, decisions, notions:S.r.notions, ncap:c.caps.notions, strain:G.arc(S).strain, ph:G.arc(S).ph, scrap:S.r.scrap, scap:c.caps.scrap, accord:S.accord});
-    R.lastBlockers = blockers; if (!reach) { if (!noReach) dlStart = S.age; noReach += 60; if (noReach >= 1800) flag('deadlock', blockers.map(b => b.split(':')[0]).sort().join(','), 'Nothing new is reachable within six hours.', {blockers:blockers.slice(0, 8)}); } else noReach = 0;
+    R.lastBlockers = blockers; if (!reach) { if (!noReach) dlStart = S.age; noReach += 60; if (noReach >= 1800 && G.stg(S) < 2) flag('deadlock', blockers.map(b => b.split(':')[0]).sort().join(','), 'Nothing new is reachable within six hours.', {blockers:blockers.slice(0, 8)}); } else noReach = 0;
     for (const a of cand) { if (a.can) { if (walls[a.id]) { walls[a.id].end = S.age; } continue; } const [e, why] = eta(S, c, rate, a, peak, spent);
       if (!isFinite(e) && /store holds|Mind holds|draining/.test(why)) { const w = walls[a.id] || (walls[a.id] = {start:S.age, why, code:null}); if (!w.end && S.age - w.start >= 1800 && !w.flagged) { w.flagged = 1; flag('wall', a.id, why.charAt(0).toUpperCase() + why.slice(1) + ' (' + a.id.replace(/^\w+:/, '') + '). Stuck for half an hour so far.'); } } }
     if (S.age - win.t >= 1800) { const tot = Object.values(win.acts).reduce((a,x) => a + x, 0), top = Object.entries(win.acts).sort((a,b) => b[1] - a[1])[0];
@@ -180,7 +204,8 @@ function playLife(name, seed, opt){
     if (S.age - lastNew > gapLim) flag('wait', String(lastNew), 'Nothing new for ' + Math.round((S.age - lastNew)/60) + ' minutes and counting.', {since:lastNew});
   };
 
-  const MAXT = opt.hours ? opt.hours*3600 : P.casual ? 14*86400 : 72*3600;
+  const MAXT = opt.hours ? opt.hours*3600 : P.casual ? (opt.until == 'end' ? 40 : 14)*86400 : (opt.until == 'end' ? 160 : 72)*3600;
+  const done = () => opt.until == 'end' ? !!S.ended : !!S.seen.stage2;
   // the opening, by hand: what a person does before there is a crew and a press
   const tickAct = () => { const early = !(S.b.press) || S.made < 40;
     if (early) { if (S.r.scrap < 30 && (S.b.hut||0) < 5) ctx.act('pry', () => G.pry(S)); if (S.r.lichen < 60 && S.crew.length < 4) ctx.act('scrape', () => G.scrape(S));
@@ -188,24 +213,24 @@ function playLife(name, seed, opt){
     else if (S.r.scrap < 20 && G.calc(S).scrapIn < 0.5) ctx.act('pry', () => G.pry(S)); };
   let t = 0, nextSample = 60;
   if (!P.casual) {
-    while (S.age < MAXT && !S.seen.stage2) { G.tick(S, 1, true); G.checks(S); tickAct(); if (++t % P.every == 0) botStep(); if (opt.probe && S.age >= opt.probe.t && !opt.probe.done) { opt.probe.done = 1; opt.probe.fn(S); } markNew(); if (S.age >= nextSample) { nextSample += 60; sample(); } wall = S.age; }
+    while (S.age < MAXT && !done()) { G.tick(S, 1, true); G.checks(S); tickAct(); if (++t % P.every == 0) botStep(); if (opt.probe && S.age >= opt.probe.t && !opt.probe.done) { opt.probe.done = 1; opt.probe.fn(S); } markNew(); if (S.age >= nextSample) { nextSample += 60; sample(); } wall = S.age; }
   } else {
     // a day: sessions at these hours, each about a quarter of an hour; the rest is time away
     const SESS = [7.5, 10.5, 13, 17.5, 20, 22.5].map(h => h*3600); let day = 0; wall = SESS[0];
-    while (wall < MAXT && !S.seen.stage2) {
+    while (wall < MAXT && !done()) {
       for (const st of SESS) { const start = day*86400 + st; if (start < wall) continue;
         const away = start - wall; if (away > 0) { const s0 = new Set(seen); G.simulate(S, Math.min(away, 12*3600)); wall = start; markNew(); }
         const len = 600 + Math.floor(Math.random()*600), before = R.firsts.length;
-        for (let i = 0; i < len && !S.seen.stage2; i++) { G.tick(S, 1, true); G.checks(S); tickAct(); if (i % P.every == 0) botStep(); wall++; markNew(); if (i % 60 == 0) sample(); }
+        for (let i = 0; i < len && !done(); i++) { G.tick(S, 1, true); G.checks(S); tickAct(); if (i % P.every == 0) botStep(); wall++; markNew(); if (i % 60 == 0) sample(); }
         if (R.firsts.length == before) { sessionsQuiet++; if (sessionsQuiet >= 3) flag('wait', String(lastNewWall), sessionsQuiet + ' sessions in a row with nothing new.', {since:lastNew}); }
-        if (S.seen.stage2 || wall >= MAXT) break; }
+        if (done() || wall >= MAXT) break; }
       day++;
     }
   }
   sample();
   R.open = G.actions(S).filter(a => (a.kind == 'research' || a.kind == 'project') && a.id != 'p:stay').map(a => a.id.slice(2));
   R.missingReq = G.PRJ.filter(p => !S.done[p.id] && !p.req(S)).map(p => p.id);
-  R.finished = !!S.seen.stage2; R.tEnd = S.age; R.wallEnd = wall;
+  R.finished = done(); R.ending = S.ended || null; R.stage = G.stg(S); R.stageAt = S.stageAt || {}; R.tEnd = S.age; R.wallEnd = wall;
   R.done = {projects:Object.keys(S.done), upgrades:Object.keys(S.up), buildings:Object.keys(S.b), stories:Object.keys(S.st.done), nodes:[...new Set(S.mind.nodes.map(n => n.k))], duties:Object.keys(S.duty), ach:Object.keys(G.getM().ach), glitches:S.seen.glitch||0};
   R.final = {made:S.made, pop:S.crew.length, nodes:S.mind.nodes.length, mand:S.mand, accord:S.accord, duties:Object.fromEntries(Object.entries(S.duty).map(([k,d]) => [k, Math.round(d.c)]))};
   R.walls = Object.entries(walls).filter(([,w]) => w.flagged).map(([id,w]) => ({id, start:w.start, end:w.end || S.age, why:w.why}));

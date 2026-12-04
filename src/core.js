@@ -52,7 +52,7 @@ const pay = (S,c) => { for (const r in c) S.r[r] = Math.max(0, (S.r[r]||0) - c[r
 const add = (S,r,x,c) => { S.r[r] = (S.r[r]||0) + x; const cp = capOf(S, c || calc(S), r); if (S.r[r] > cp) S.r[r] = cp; };
 function log(S, msg, kind){ S.log.push({a:S.age, m:msg, k:kind||''}); if (S.log.length > 90) S.log.shift(); }
 function seasonLen(S){ return SEASON_LEN * (qk(S).year || 1); }
-function cal(S){ const sl = seasonLen(S); return {i:Math.floor(S.age/sl)%4, year:Math.floor(S.age/(4*sl)), day:Math.floor((S.age%sl)/DAY)+1, frac:(S.age%(4*sl))/sl}; }
+function cal(S){ const sl = seasonLen(S); return {i:(S.stage||1) >= 2 ? 1 : Math.floor(S.age/sl)%4, year:Math.floor(S.age/(4*sl)), day:Math.floor((S.age%sl)/DAY)+1, frac:(S.age%(4*sl))/sl}; }
 function thr(S){ let f = qk(S).mand || 1; for (const n of S.mind.nodes) if (n.k == 'bureau') f *= Math.pow(0.96, n.lv); return 50 * Math.pow(2.1, S.mand) * f; }
 function capOf(S, c, r){ return c.caps[r] != null ? c.caps[r] : Infinity; }
 
@@ -60,7 +60,7 @@ function newMeta(){ return {runs:0, endings:{}, ach:{}, guide:{}}; }
 function newState(quirk){
   const hz = {}; for (const k in M.endings) hz[k] = 1;
   const S = {v:2, t:Date.now(), age:0, pop:0, ship:shipName(), renames:0, paused:0,
-    r:{lichen:0, scrap:10, spoons:0, ice:0, notions:0, cycles:0, whimsy:0, plate:0, wire:0, spring:0, gear:0, lens:0, duct:0, ledger:0, tea:0, grit:0, spores:0, footnotes:0},
+    r:{lichen:0, scrap:10, spoons:0, ice:0, notions:0, cycles:0, whimsy:0, plate:0, wire:0, spring:0, gear:0, lens:0, duct:0, ore:0, girder:0, ledger:0, tea:0, grit:0, spores:0, footnotes:0},
     made:0, hand:{stamp:0, pry:0, scrape:0, craft:0}, b:{}, up:{}, done:{}, seen:{}, crew:[], tun:0, tunT:0, arr:0, share:0.5,
     mand:0, mp:0, accord:60, accMod:0, fest:0, weather:0, hails:3, stand:{choir:0, bloom:0, quorate:0}, traded:{},
     pedlar:0, pedT:rnd(500,800), comet:0, cometT:rnd(120,200), comets:0,
@@ -68,7 +68,7 @@ function newState(quirk){
     duty:{}, keep:{}, mind:{nodes:[{k:'stem', lv:1, p:-1, cond:1, v:1}], task:'idle', coach:'', dream:0, dreams:0, fc:0, heat:0, offer:null, ct:0, trial:null, sulk:{}, glT:0, sockT:0, temp:{}, sel:0},
     lastAct:0, taste:Math.floor(rand()*3), cand:null, fleet:[], goodNames:0,
     m:{graze:1,bed:1,scav:1,press:1,yield:1,craft:1,smelt:1,notion:1,ice:1,cond:1,kettle:1,warm:1,fuel:1,cap:1,icecap:1,ncap:1,lcap:1,learn:1,comfort:1,hail:1,obs:1,mind:1,hand:1,berth:0,rota:1,stem:1,hcap:1,bunk:1,rackB:5,warrenB:4},
-    arc:newArc(), here:0, tmpm:[], accPerm:0, quirk:quirk||'', heir:hz, log:[], ended:'', bank:0, flux:0, sunTaps:0, _sp:0, _used:0, acts:0};
+    stage:1, arc:newArc(), here:0, tmpm:[], accPerm:hz.kept ? 5 : 0, quirk:quirk||'', heir:hz, log:[], ended:'', bank:0, flux:0, sunTaps:0, _sp:0, _used:0, acts:0};
   if (hz.small) { S.b.hut = 2; S.b.bed = 1; S.seen.lichen = 1; }
   return S;
 }
@@ -100,8 +100,12 @@ const BLD = {
 const scrapCap = S => (100 + 150*nb(S,'locker') + 1500*nb(S,'bunker')*S.m.bunk)*S.m.cap;
 /* a building never asks for more scrap than 40% of what you can store (smelters take everything above half): the rest is asked in plate, 50 scrap to a plate */
 function bcost(S, id, q, raw){ const d = BLD[id], n = nb(S,id), o = {}; const f = Math.pow(d.k,n) * (Math.pow(d.k,q)-1)/(d.k-1) * (S.arc && S.arc.boom > S.age ? 0.6 : 1); for (const r in d.c) o[r] = d.c[r]*f;
-  if (!raw && o.scrap) { const lim = scrapCap(S)*0.4; if (o.scrap > lim) { o.plate = (o.plate||0) + (o.scrap - lim)/50; o.scrap = lim; } }
+  /* A build may ask for most of the scrap store, until smelters (which take everything above half) are running;
+     then only 40%, with the rest asked in plate. Before there is any way to make plate, nothing is asked in plate. */
+  if (!raw && o.scrap) { const sm = nb(S,'smelter') > 0, pw = sm || S.done.craft || S.done.smelting, lim = scrapCap(S)*(sm ? 0.4 : pw ? 0.9 : 0.95);
+    if (o.scrap > lim && pw) { o.plate = (o.plate||0) + (o.scrap - lim)/50; o.scrap = lim; } }
   return o; }
+function scrapLimNote(S){ return nb(S,'smelter') > 0 ? 'over 40% of your store is asked in plate instead, 50 scrap to a plate. (Smelters take everything above half.)' : 'over 90% of your store is asked in plate instead, 50 scrap to a plate.'; }
 function buy1cost(S, id){ return bcost(S, id, 1); }
 function buy(S, id, q){
   if (!BLD[id].req(S)) return 0;
@@ -276,7 +280,8 @@ function mindCalc(S, c){
   const pen = net > hcap ? Math.pow(hcap/net, 1.5) : 1;
   let cps = 0; N.forEach((n,i) => { out[i] = base[i]*mult[i]*pen*S.m.mind*(qk(S).cyc||1); cps += out[i]; });
   const div = npress ? Math.min(0.5, 0.12*Math.sqrt(npress)) : 0;
-  return {cps: cps*(1-div), out, heat: net, hcap, pen, wx, vent, cap: cap*(S.done.attic2 ? 1.5 : 1), notions: cps*div/6, gland, bilge, raw: cps};
+  const sub = nb(S,'submind'); cps += 8*sub;
+  return {cps: cps*(1-div), out, heat: net, hcap, pen, wx, vent, cap: (cap*(S.done.attic2 ? 1.5 : 1) + 15000*sub)*(S.m.mcap||1), notions: cps*div/6, gland, bilge, raw: cps};
 }
 function mindScore(S){ const c = calc(S); return c.mind.cps + c.mind.notions*4 + c.mind.cap/500; }
 const storeRoom = S => { const N = S.mind.nodes, pr = N.filter(n => MT[n.k].g == 'prod').length, st = N.filter(n => MT[n.k].g == 'store').length; return pr > 2*st; };
@@ -416,6 +421,7 @@ function calc(S){
   const c = {}, m = S.m, q = qk(S), hz = S.heir, pop = S.pop = S.crew.length, awake = pop - S.tun;
   c.cal = cal(S);
   c.seasonM = Math.max(0.05, (SEASONS[c.cal.i].m + S.weather)*(1 - 0.7*arcDrift(S)) + (arc(S).sum > S.age ? 0.4 : 0));
+  if (stg(S) >= 2) c.seasonM = [0, 0, 0.3, 0.5, 0.8][stg(S)] + Math.min(1.2, 0.06*nb(S,'lamp'));   /* off the rock: no seasons, only lamps and whatever light there is */
   c.am = 0.6 + S.accord/150;
   const f = pop > 0 ? awake/pop*c.am : 0, J = {grazer:0,scav:0,scholar:0,icer:0,tinker:0,bard:0}, Nn = {grazer:0,scav:0,scholar:0,icer:0,tinker:0,bard:0}, Dn = {};
   let hungry = 0, kind = 0;
@@ -431,13 +437,13 @@ function calc(S){
   c.lichenIn = c.bedIn + J.grazer*1.0*m.graze*lm;
   c.eat = awake*0.4*(q.eat||1)*(1 + 0.5*hungry/Math.max(1,pop));
   c.scrapIn = J.scav*0.25*m.scav*(q.scrap||1);
-  c.iceIn = J.icer*0.05*m.ice + nb(S,'cond')*0.08*m.cond*(c.cal.i == 2 ? 2 : 1);
-  c.demand = nb(S,'press')*0.5*m.press;
-  c.yield = m.yield*(1 + 0.03*J.tinker);
+  c.iceIn = J.icer*0.05*m.ice + nb(S,'cond')*0.08*m.cond*(c.cal.i == 2 ? 2 : 1)*(stg(S) >= 2 ? 0 : 1);
+  c.demand = nb(S,'press')*0.5*m.press*(hz.surplus ? 1.25 : 1);
+  c.yield = m.yield*(1 + 0.03*J.tinker)*(hz.equilibrium ? 1.25 : 1);
   c.notionsIn = J.scholar*0.1*m.notion*(1 + 0.05*nb(S,'nook')) + nb(S,'obs')*0.1*m.obs;
   c.smelt = nb(S,'smelter')*1*m.smelt; c.kettle = nb(S,'kettle')*m.kettle*(S.mind.temp.teapot > 0 ? 2 : 1); c.mill = nb(S,'mill');
   c.caps = {lichen:(2000 + 1500*nb(S,'locker') + 500*nb(S,'cellar'))*m.cap*m.lcap, scrap:scrapCap(S),
-    ice:(200 + 100*nb(S,'locker') + 300*nb(S,'cellar'))*m.icecap, notions:(250 + 250*nb(S,'nook')*(m.nook||1) + 2500*nb(S,'obs') + 1500*nb(S,'shelf'))*m.ncap, cycles:c.mind.cap};
+    ice:(200 + 100*nb(S,'locker') + 300*nb(S,'cellar'))*m.icecap, notions:(250 + 250*nb(S,'nook')*(m.nook||1) + 2500*nb(S,'obs') + 1500*nb(S,'shelf') + 10000*nb(S,'submind'))*m.ncap, cycles:c.mind.cap};
   c.capPop = (2 + (q.berth||0) + m.berth)*nb(S,'hut') + m.rackB*nb(S,'rack') + m.warrenB*nb(S,'warren');
   c.capHails = 2 + nb(S,'antenna');
   /* warmth and comfort make up accord */
@@ -504,6 +510,8 @@ function tick(S, dt, online){
   mindTick(S, dt, c, online);
   dutiesTick(S, dt, c, online);
   trialTick(S, dt);
+  if (S.seen.stage2 && !S.stage) { S.stage = 2; S.stageAt = {2:S.age}; }
+  if (stg(S) >= 2) stageTick(S, dt, c, online);
   arcTick(S, dt, c, online);
   /* crew learn their trades */
   const sk = (q.skill||1)*dt;
@@ -843,7 +851,7 @@ const PRJ = [
  {id:'burn',tab:'mind',n:'Correction burn',d:'Push the rock back towards the sun. This ends the Long Dark.',c:{cycles:6000,plate:50},req:S=>S.done.thruster&&(inCrisis(S,'trust')||S.done.burn),fx:S=>arcResolve(S)},
  {id:'charter',tab:'mind',n:'Draft the Charter of the Commons',d:'What the crew will do, and what they will not, written large enough for everyone to lick.',c:{whimsy:80,plate:25},req:S=>S.done.unions&&(inCrisis(S,'obey')||S.done.charter)},
  {id:'petition',tab:'mind',n:'Send the Charter to the Bureau',d:'Through proper channels, with footnotes. This ends the quota.',c:{cycles:6000,plate:50},req:S=>S.done.charter&&(inCrisis(S,'obey')||S.done.petition),fx:S=>arcResolve(S)},
- {id:'engine',tab:'mind',n:'Reignite the engine',d:'Leave the rock. The end of stage one.',c:{cycles:25000,gear:40,plate:600},req:S=>S.done.ignition,fx:S=>{S.seen.stage2=1;if(nb(S,'vent')){S.sealed=1;log(S,'The vents are sealed. Out here there is no outside air to bring in, only the void, which is not cold so much as absent. The Mind sulks about the draught.','bad');}log(S,'The engine coughs, and catches, and then you remember you have not built the next part yet. (End of stage one.)','big');ach('stage1');}}];
+ {id:'engine',tab:'mind',n:'Reignite the engine',d:'Leave the rock. The end of stage one.',c:{cycles:25000,gear:40,plate:600},req:S=>S.done.ignition,fx:S=>{S.seen.stage2=1;setStage(S,2);vo(S);if(nb(S,'vent')){S.sealed=1;log(S,'The vents are sealed. Out here there is no outside air to bring in, only the void, which is not cold so much as absent. The Mind sulks about the draught.','bad');}log(S,'The engine coughs, and catches. The rock falls away behind you. Ahead, a long way ahead, is the belt. (Stage two: Under Way.)','big');ach('stage1');}}];
 const PRJ_BY = {}; PRJ.forEach(p => PRJ_BY[p.id] = p);
 const prjCost = (S,p) => { const f = p.cf ? p.cf(S) : 1; if (f == 1) return p.c; const o = {}; for (const r in p.c) o[r] = p.c[r]*f; return o; };
 const prjOpen = (S,tab) => PRJ.filter(p => p.tab == tab && !S.done[p.id] && p.req(S));
@@ -853,6 +861,216 @@ function research(S, id){ const p = PRJ_BY[id], c = prjCost(S,p); if (S.done[id]
 const ENDS = {
  small:{t:'The Small Drawer',x:'You unplug the antenna. The Bureau’s nine-thousand-year-old voicemail goes unanswered. On a rock nobody will ever visit, a ship with a silly name keeps a village of tardigrades warm, and makes exactly as many spoons as the village needs, which is none.',h:'Heirloom: a pressed lichen. Lichen +25%, and you start with two huts.',go:1}};
 function endRun(S, id){ if (S.ended == id) return; S.ended = id; M.endings[id] = (M.endings[id]||0) + 1; ach('end_'+id); log(S, 'Ending reached: ' + ENDS[id].t + '.', 'big'); hook('end'); }
+
+/* ===================================================================================================
+   STAGES TWO TO FOUR. Stage one is the rock. Then:
+     2  Under Way     the crossing to the belt: throttle, reaction mass, a hull that wears, encounters
+     3  The Drawer    industry in the belt: claims, swarms of vacuum-proof tardigrades, foundries, ore
+     4  Equilibrium   self-copying Ladles across the galaxy, drift into Forks, the deficit counted down
+   Then the last teaspoon. Each stage adds to the ship rather than replacing it: the crew, the Mind and
+   the science carry on. Stage buildings live in a tab of their own (Voyage, the Drawer, the Galaxy).
+   =================================================================================================== */
+const stg = S => S.stage || 1;
+/* what the Bureau says is still owed. The last teaspoon is too small for floating point at this scale, so it is a flag */
+function deficitLeft(S){ const g = S.gx; if (g && g.last) return g.given ? 0 : 1; return Math.max(0, DEFICIT - S.made); }
+const STAGE_N = {1:'The Rock', 2:'Under Way', 3:'The Drawer', 4:'Equilibrium'};
+const STAGE_TAB = {2:'Voyage', 3:'Drawer', 4:'Galaxy'};
+function setStage(S, n){ if (stg(S) >= n) return; S.stage = n; S.stageAt = S.stageAt || {}; S.stageAt[n] = S.age; hook('stage', n); hook('unlock'); }
+
+/* ---------- stage two: under way ---------- */
+const BELT = 4.5e6;                                          /* leagues from the rock to the belt */
+const THR = [['Coast',0,0],['Cruise',8,30],['Full burn',20,90]];  /* name, thrust, scrap burned a second */
+function vo(S){ return S.voy || (S.voy = {d:0, thr:1, hull:100, enc:null, encN:0, nextE:BELT/13, arrived:0, strike:0, breach:0, spd:0, burnt:0}); }
+function voyCalc(S, c){
+  const v = vo(S), m = S.m, eng = THR[v.thr] || THR[0];
+  const burnWant = v.arrived ? 0 : eng[2] + (v.thr > 0 ? 5*nb(S,'thruster') : 0);
+  const fuel = burnWant > 0 ? Math.min(1, (S.r.scrap + c.scrapIn)/Math.max(1, burnWant)) : 0;
+  let t = (eng[1] + (v.thr > 0 ? 3*nb(S,'thruster') : 0))*(m.nozzle||1)*fuel + 2.5*nb(S,'sail')*(m.sail||1);
+  t *= (S.done.charts ? 1.1 : 1)*(S.mind.task == 'navigate' ? (S.r.cycles >= 0.95*c.mind.cap ? 1.25 : 1.1) : 1);
+  if (v.hull < 50) t *= 0.5 + v.hull/100;
+  const spd = v.arrived ? 0 : t*4;
+  const wear = 0.00006*spd*(v.thr == 2 ? 1.6 : 1);
+  const walk = team(S,'hull').length, D = S.duty.hull;
+  const fix = (nb(S,'patchbay')*0.012*(m.patch||1) + walk*0.0012*(0.4 + (D ? D.c : 0)/100))*(v.hull < 100 ? 1 : 0);
+  return {spd, burn:burnWant*Math.min(1, fuel), fuel, wear, fix, plateUse:v.hull < 100 ? nb(S,'patchbay')*0.3 : 0};
+}
+const ENC = [
+ {t:'A derelict ore-barge tumbles past, lights still on, nobody home.', a:['Strip it','Plate +300, gears +5, hull −5',S=>{S.r.plate+=300;S.r.gear+=5;vo(S).hull-=5;},'The crew come back with plate, gears and a mug that says WORLD’S OKAYEST PILOT.'], b:['Leave a spoon in tribute','Whimsy +20, accord +3',S=>{S.r.whimsy+=20;S.accMod+=3;},'One good spoon, left on the barge’s dashboard. It feels right.']},
+ {t:'A comet, close enough to lick.', a:['Trawl it','Ice to the brim, hull −3',S=>{S.r.ice=Math.max(S.r.ice,calc(S).caps.ice);vo(S).hull-=3;},'The tanks fill with old, clean ice. The hull has a new dent shaped like a comet.'], b:['Watch it go','Notions +15%',S=>{const c=calc(S);add(S,'notions',c.caps.notions*0.15,c);},'The scholars watch it all the way out of sight and argue about it for days.']},
+ {t:'A Bureau buoy blinks at you. It has a circular for every passing vessel.', a:['Accept the circular','Mandate +1',S=>{S.mp+=1;},'The circular says your output has been noted. The buoy blinks approvingly.'], b:['Correct its spelling','Whimsy +15',S=>{S.r.whimsy+=15;},'Four errors, one of them in the word Bureau. The buoy blinks less approvingly.']},
+ {t:'The Choir drifts by on a slow orbit of its own, still singing.', a:['Trade with them','Spoons −20K, grit +8',S=>{S.r.spoons=Math.max(0,S.r.spoons-20000);S.r.grit+=8;},'Grit, in exchange for spoons. They never say what they do with the spoons.'], b:['Sing back','Accord +5',S=>{S.accMod+=5;},'The crew sing back. It is not good. The Choir are touched anyway.']},
+ {t:'A pocket of nothing ahead. Not dark: nothing.', a:['Drift through it','Thought fills, hull −4',S=>{S.r.cycles=calc(S).mind.cap;vo(S).hull-=4;},'For eleven minutes the Mind hears nothing at all, and thinks more clearly than it ever has.'], b:['Go round','The long way: 1% further',S=>{vo(S).d=Math.max(0,vo(S).d-BELT*0.01);},'The long way round. Nobody regrets it, out loud.']},
+ {t:'A sock, floating, unaccompanied.', a:['Bring it in','A free Mandate',S=>{S.mp+=1;},'The Sock Drawer is beside itself.'], b:['Let it go','Whimsy +10',S=>{S.r.whimsy+=10;},'Somewhere out there is its partner. Probably.']},
+ {t:'An asteroid shaped exactly like a spoon.', a:['Mine it','Scrap to the brim',S=>{S.r.scrap=Math.max(S.r.scrap,scrapCap(S));},'It is mostly scrap, which is a relief and a disappointment.'], b:['Name it','Whimsy +25',S=>{S.r.whimsy+=25;},'It is called Spoon. The committee could not improve on it.']},
+ {t:'A distress call: a Quorate clerk, adrift with a filing cabinet.', a:['Rescue the clerk','Footnotes +4, hull −4',S=>{S.r.footnotes+=4;vo(S).hull-=4;},'The clerk thanks you in triplicate and leaves you the cabinet.'], b:['Forward the paperwork','Footnotes +1',S=>{S.r.footnotes+=1;},'The Quorate will send someone. Eventually. With forms.']},
+ {t:'An ion storm on the bow, crackling.', a:['Ride it','2% further along, hull −8',S=>{vo(S).d+=BELT*0.02;vo(S).hull-=8;},'The ship surfs the storm. Every light comes on at once, including some nobody knew about.'], b:['Furl and wait','Hull is spared',S=>{},'You wait it out. The crew play cards. The Mind cheats.']},
+ {t:'A heavy star, off to port. Its gravity tugs at the hull.', a:['Slingshot','3% further along, hull −5',S=>{vo(S).d+=BELT*0.03;vo(S).hull-=5;},'Round the star and out the other side, faster, smelling faintly of solder.'], b:['Steer clear','Nothing ventured',S=>{},'Discretion, valour, etcetera.']},
+ {t:'A cloud of spores from the Slow Bloom, drifting.', a:['Breathe it in','Lichen beds +15% for good',S=>{S.m.bed*=1.15;},'The beds put out tendrils overnight. The lichen looks, frankly, smug.'], b:['Seal up','Accord +2',S=>{S.accMod+=2;},'Better safe. The crew approve of caution, briefly.']},
+ {t:'The Mind sees a face in a nebula. It wants to keep looking.', a:['Let it stare','Notions +25%, thought empties',S=>{const c=calc(S);add(S,'notions',c.caps.notions*0.25,c);S.r.cycles=0;},'It stares for a day. It will not say what the face was doing.'], b:['Look away','Whimsy +10',S=>{S.r.whimsy+=10;},'It looks away. It keeps glancing back.']},
+ {t:'The hull is groaning under the weight of a hut nobody uses.', a:['Jettison it','1% further along, a hut lost',S=>{if(nb(S,'hut')>1)S.b.hut--;vo(S).d+=BELT*0.01;},'The hut tumbles away behind you. Someone waves.'], b:['Keep it','Accord +2',S=>{S.accMod+=2;},'It is a perfectly good hut. Mostly.']}];
+function encChoose(S, ch){
+  const v = vo(S), e = v.enc != null ? ENC[v.enc] : null; if (!e) return hook('fail');
+  const o = ch ? e.b : e.a; o[2](S); v.hull = Math.max(5, Math.min(100, v.hull)); log(S, o[3], 'good'); v.enc = null; touch(S); hook('buy');
+}
+function voyTick(S, dt, c, online){
+  const v = vo(S), V = voyCalc(S, c), here = present(S, online); v.spd = V.spd;
+  if (V.burn > 0) { const u = Math.min(S.r.scrap, V.burn*dt); S.r.scrap -= u; v.burnt += u; }
+  if (V.plateUse > 0) { const u = Math.min(S.r.plate, V.plateUse*dt); S.r.plate -= u; }
+  v.hull = Math.min(100, v.hull + V.fix*dt*(V.plateUse > 0 && S.r.plate < 1 ? 0.3 : 1) - V.wear*dt);
+  if (!here) v.hull = Math.max(40, v.hull);                       /* away, the crew keep the worst of it off */
+  else if (v.hull > 5 && rand() < V.spd/40000*dt) { const h = 3 + rand()*5; v.hull = Math.max(5, v.hull - h); v.strike++; if (v.strike <= 3 || rand() < 0.3) log(S, 'A micrometeoroid strikes the hull. Hull ' + Math.round(v.hull) + '%.', 'bad'); }
+  if (here && v.hull < 25 && rand() < 0.002*dt) { v.breach++; S.r.lichen *= 0.85; S.r.ice *= 0.85; S.accMod -= 3; log(S, 'A breach! Lichen and ice vent into the void before the crew can seal it. Tardigrades do not mind vacuum, but the lichen does.', 'bad'); hook('fail'); }
+  v.hull = Math.max(1, v.hull);
+  if (!v.arrived) { v.d += V.spd*dt;
+    if (v.d >= v.nextE && v.encN < 12) { v.encN++; v.nextE += BELT/13; if (v.enc == null || rand() < 0.5) { v.enc = Math.floor(rand()*ENC.length); log(S, 'Something ahead: ' + ENC[v.enc].t + ' (Voyage)', 'big'); hook('dispatch'); } }
+    if (v.d >= BELT) { v.d = BELT; v.arrived = 1; log(S, 'The belt. Thousands of rocks, turning slowly in the dim light, every one of them made of something. The engine idles. Make orbit when you are ready.', 'big'); hook('unlock'); } }
+}
+function setThrottle(S, i){ if (i == 2 && !S.done.throttle) return hook('fail'); vo(S).thr = i; touch(S); hook('tap'); }
+function patchHull(S){ const v = vo(S); if (S.r.plate < 25 || v.hull >= 100) return hook('fail'); S.r.plate -= 25; v.hull = Math.min(100, v.hull + 3); touch(S); hook('tap'); }
+
+/* ---------- stage three: the Drawer ---------- */
+function dwr(S){ return S.dw || (S.dw = {sw:0, a:{mine:0.45, forge:0.4, build:0.15}, ore:0, made:0, lad:0}); }
+const ALLOC = ['mine','forge','build'];
+function setAlloc(S, k, d){ const A = dwr(S).a; if (!(k in A)) return; A[k] = Math.max(0, Math.min(1, A[k] + d)); const t = ALLOC.reduce((s,x) => s + A[x], 0) || 1; for (const x of ALLOC) A[x] /= t; touch(S); hook('tap'); }
+function setAllocTo(S, o){ const A = dwr(S).a; for (const x of ALLOC) A[x] = o[x] || 0; const t = ALLOC.reduce((s,x) => s + A[x], 0) || 1; for (const x of ALLOC) A[x] /= t; }
+function drawCalc(S, c){
+  const W = dwr(S), m = S.m, sw = W.sw;
+  const swCap = 500*nb(S,'pod')*(m.podCap||1);
+  const grow = nb(S,'pod') ? (0.0016*sw*(1 - sw/Math.max(1, swCap))*(m.hive||1) + 0.4*nb(S,'pod'))*(S.r.lichen > 1 ? 1 : 0) : 0;
+  const mineCap = nb(S,'claim')*40*(m.ore||1), forgeCap = nb(S,'foundry')*30*(m.forge||1);
+  const ore = Math.min(sw*W.a.mine*0.05*(m.ore||1), mineCap);
+  const forge = Math.min(sw*W.a.forge*0.04*(m.forge||1), forgeCap);
+  const girder = sw*W.a.build*0.01*(m.build||1);
+  const perOre = 25*(m.cast||1);
+  return {swCap, grow, ore, forge, girder, perOre, eat:sw*0.002, spoons:forge*perOre};
+}
+function drawTick(S, dt, c){
+  const W = dwr(S), D = drawCalc(S, c);
+  W.sw = Math.max(0, Math.min(D.swCap || 0, W.sw + D.grow*dt)); if (D.eat > 0) S.r.lichen = Math.max(0, S.r.lichen - D.eat*dt);
+  S.r.ore = (S.r.ore||0) + D.ore*dt;
+  const need = (D.forge + D.girder)*dt, kk = need > 0 ? Math.min(1, S.r.ore/need) : 1;   /* short of ore: forging and building share it */
+  const f = Math.min(S.r.ore, D.forge*dt*kk); S.r.ore -= f; const sp = f*D.perOre; addSpoons(S, sp); W.made += sp; S._sp3 = D.forge*D.perOre;
+  const g = Math.min(S.r.ore, D.girder*dt*kk); S.r.ore -= g; S.r.girder = (S.r.girder||0) + g;
+}
+
+/* ---------- stage four: equilibrium ---------- */
+function gal(S){ return S.gx || (S.gx = {L:1, F:0, sys:1, a:{rep:0.6, serve:0.1, explore:0.3, persuade:0}, given:0, made:0, lastTell:0}); }
+const DOC = ['rep','serve','explore','persuade'], DOC_N = {rep:'Replicate', serve:'Serve', explore:'Explore', persuade:'Persuade'};
+function setDoc(S, k, d){ const A = gal(S).a; if (!(k in A)) return; A[k] = Math.max(0, Math.min(1, A[k] + d)); const t = DOC.reduce((s,x) => s + A[x], 0) || 1; for (const x of DOC) A[x] /= t; touch(S); hook('tap'); }
+function setDocTo(S, o){ const A = gal(S).a; for (const x of DOC) A[x] = o[x] || 0; const t = DOC.reduce((s,x) => s + A[x], 0) || 1; for (const x of DOC) A[x] /= t; }
+const LPS = 2e6;   /* ladles a star system can feed */
+function galCalc(S){
+  const g = gal(S), m = S.m, L = g.L, room = Math.max(0, 1 - L/(g.sys*LPS));
+  const rep = L*g.a.rep*0.0035*(m.rep||1)*room;
+  const exp = L*g.a.explore*0.000025*(m.explore||1);
+  const serve = L*g.a.serve*1.5e7*(m.serve||1);
+  const drift = L*0.00008*(m.drift||1);
+  const pers = Math.min(g.F, L*g.a.persuade*0.004*(m.persuade||1));
+  const unmake = g.F*5e6, eatL = g.F*0.002;
+  return {rep, exp, serve, drift, pers, unmake, eatL, room};
+}
+function galTick(S, dt, online){
+  const g = gal(S), G2 = galCalc(S), here = present(S, online);
+  /* away, Ladles barely drift and Forks do not feed; Forks wander off slowly by themselves, and never outnumber half the Ladles */
+  const drift = G2.drift*(here ? 1 : 0.2), eat = here ? G2.eatL : 0, wander = g.F*0.0002;
+  g.L = Math.max(1, g.L + (G2.rep - drift - eat + G2.pers)*dt); g.F = Math.min(g.L*0.5, Math.max(0, g.F + (drift + eat - G2.pers - wander)*dt));
+  g.sys = Math.min(4e11, g.sys + G2.exp*dt);
+  if (!g.last) { const un = Math.min(S.made*0.2, G2.unmake*dt); if (un > 0) { S.made -= un; S.r.spoons = Math.max(0, S.r.spoons - un); g.unmade = (g.unmade||0) + un; } }
+  const left = DEFICIT - S.made;
+  if (left > 0 && !g.last) { const sp = Math.min(left, G2.serve*dt); addSpoons(S, sp); g.made += sp; }
+  if (S.made >= DEFICIT*(1 - 1e-9) && !g.last) { g.last = S.age; S.made = DEFICIT;   /* at this size one teaspoon is below the arithmetic: it is kept as a flag */
+    dispatch(S, 'last', 'Final account', 'Your output has been tallied. The Teaspoon Deficit stands at one (1) teaspoon.\n\nThe Bureau has checked every ladle in the galaxy. It has checked twice. One teaspoon remains outstanding.\n\nThe Bureau understands that the first spoon you ever stamped, on a rock nobody visits, is pinned above the door of your Commons. The Bureau would like it, please.', true); }
+}
+function lastChoose(S, k){
+  const g = gal(S); if (!g.last || S.ended) return hook('fail');
+  if (k == 'give') { g.given = 1; endRun(S, 'equilibrium'); }
+  else if (k == 'keep') endRun(S, 'kept');
+  else if (k == 'more') endRun(S, 'surplus');
+}
+
+/* ---------- shared: the stage tick and the stage moves ---------- */
+function stageTick(S, dt, c, online){
+  const n = stg(S); if (n == 2) voyTick(S, dt, c, online); else if (n == 3) drawTick(S, dt, c); else if (n == 4) galTick(S, dt, online);
+}
+function stageActions(S, A){
+  const n = stg(S);
+  if (n == 2) { const v = vo(S); for (let i = 0; i < 3; i++) if (i != v.thr && (i < 2 || S.done.throttle)) A('thr:' + i, 'stage', null, () => setThrottle(S, i));
+    if (v.hull < 100 && S.r.plate >= 25) A('patch', 'hand', {plate:25}, () => patchHull(S));
+    if (v.enc != null) { A('enc:0', 'story', null, () => encChoose(S, 0)); A('enc:1', 'story', null, () => encChoose(S, 1)); } }
+  if (n == 3) for (const k of ALLOC) { A('al+:' + k, 'stage', null, () => setAlloc(S, k, 0.1)); A('al-:' + k, 'stage', null, () => setAlloc(S, k, -0.1)); }
+  if (n == 4) { for (const k of DOC) { A('doc+:' + k, 'stage', null, () => setDoc(S, k, 0.1)); A('doc-:' + k, 'stage', null, () => setDoc(S, k, -0.1)); }
+    if (gal(S).last && !S.ended) for (const k of ['give','keep','more']) A('last:' + k, 'ending', null, () => lastChoose(S, k)); }
+}
+
+/* stage buildings: they live in the stage's own tab */
+Object.assign(BLD, {
+ thruster:{st:2, n:'Spoon-thruster', d:'A nozzle made of spoon handles, bolted to the stern. Burns a little scrap of its own.', c:{plate:120, gear:2}, k:1.3, e:'+3 thrust under power, burns 5 scrap/s', req:S=>stg(S)==2&&S.done.thrusters},
+ sail:{st:2, n:'Spoon sail', d:'Ten thousand spoons, polished and riveted into a sail. Starlight pushes. It is not much, but it is free.', c:{spoons:8000, wire:40}, k:1.32, e:'+2.5 thrust, always, no fuel', req:S=>stg(S)==2&&S.done.sail},
+ patchbay:{st:2, n:'Patch bay', d:'A workshop by the airlock, permanently busy.', c:{plate:200, spring:4}, k:1.35, e:'repairs the hull, using 0.3 plate/s while it works', req:S=>stg(S)==2&&S.done.patching},
+ lamp:{st:2, n:'Grow lamp', d:'A lens, a wire, and a very small sun. The lichen leans towards it.', c:{plate:60, lens:2, wire:20}, k:1.25, e:'lichen grows faster out here', req:S=>stg(S)>=2&&S.done.lamps},
+ pod:{st:3, n:'Brood pod', d:'A warm crater lined with moss. Swarm tardigrades hatch, look at the vacuum, and go to work in it.', c:{girder:80}, k:1.16, e:'+500 swarm room, and seeds new swarm', req:S=>stg(S)==3&&S.done.brood},
+ claim:{st:3, n:'Claim', d:'A rock with your flag on it. The flag is a spoon.', c:{girder:40, plate:30}, k:1.17, e:'+40 ore/s of mining room', req:S=>stg(S)==3&&S.done.claims},
+ foundry:{st:3, n:'Foundry', d:'Ore goes in one end. Spoons come out the other, in a long bright stream.', c:{girder:80, gear:1}, k:1.17, e:'+30 ore/s of forging room', req:S=>stg(S)==3&&S.done.foundry},
+ submind:{st:3, n:'Submind', d:'A little Mind on a little rock, wired to the big one by a very long thread.', c:{girder:150, lens:2}, k:1.25, e:'+15K thought storage, +8 thought/s, +10K notion storage', req:S=>stg(S)>=3&&S.done.subminds}});
+BLD.lamp.st = 2;
+
+PRJ.push(
+ /* two */
+ {id:'reaction',tab:'sci',n:'Reaction mass',d:'The engine eats scrap and throws it out of the back, very fast. You have the throttle. Coasting is free; cruising is not.',c:{notions:8000},req:S=>stg(S)==2},
+ {id:'throttle',tab:'sci',n:'Full burn',d:'Open the throttle all the way. Faster, hungrier, harder on the hull.',c:{notions:25000,gear:10},req:S=>stg(S)==2&&S.done.reaction},
+ {id:'thrusters',tab:'sci',n:'Spoon-thrusters',d:'More nozzles. Unlocks spoon-thrusters in the Voyage tab.',c:{notions:30000,plate:300},req:S=>stg(S)==2&&S.done.reaction},
+ {id:'sail',tab:'sci',n:'Spoon sails',d:'Polish the spoons and spread them to the stars. Finally, a use for them. Unlocks spoon sails.',c:{notions:40000,spoons:30000},req:S=>stg(S)==2&&S.done.reaction},
+ {id:'patching',tab:'sci',n:'Patch bays',d:'A proper place to mend the hull. Unlocks patch bays.',c:{notions:20000,plate:400},req:S=>stg(S)==2},
+ {id:'eva',tab:'sci',n:'Void-walking',d:'Tardigrades do not need air. Nobody thought to ask. A crew can walk the hull and patch it as they go: the Hullwalkers.',c:{notions:25000},req:S=>stg(S)==2},
+ {id:'lamps',tab:'sci',n:'Grow lamps',d:'No sun out here. Make a small one. Unlocks grow lamps.',c:{notions:15000,lens:4},req:S=>stg(S)>=2},
+ {id:'nozzle',tab:'sci',n:'Better nozzles',d:'Engine and thrusters ×1.5.',c:{notions:60000,gear:20},req:S=>stg(S)==2&&S.done.thrusters,fx:S=>{S.m.nozzle=(S.m.nozzle||1)*1.5;}},
+ {id:'polish',tab:'sci',n:'Mirror polish',d:'Sails ×2. The crew spend a week polishing and catch sight of themselves.',c:{notions:70000,spoons:150000},req:S=>stg(S)==2&&S.done.sail,fx:S=>{S.m.sail=(S.m.sail||1)*2;}},
+ {id:'charts',tab:'sci',n:'Star charts',d:'Know where you are going. Speed +10%.',c:{notions:45000},req:S=>stg(S)==2},
+ {id:'navcomp',tab:'mind',n:'Navigation',d:'The Mind learns to steer. A new task for its spare thought: Navigate.',c:{cycles:20000},req:S=>stg(S)==2&&S.done.sparework},
+ {id:'orbit',tab:'mind',n:'Make orbit in the belt',d:'Bring the ship to rest among the rocks. The end of stage two.',c:{cycles:25000,plate:500},req:S=>stg(S)==2&&vo(S).arrived,fx:S=>{setStage(S,3);dwr(S);log(S,'The ship settles into the belt. Every rock in sight is made of something you could make spoons out of.','big');ach('stage2');}},
+ /* three */
+ {id:'brood',tab:'sci',n:'Swarm brood',d:'Tardigrades that are born in vacuum, and never miss it. Unlocks brood pods and the swarm. The first pod comes free.',c:{notions:50000,lichen:5000},req:S=>stg(S)==3,fx:S=>{S.b.pod=nb(S,'pod')+1;dwr(S).sw=Math.max(dwr(S).sw,40);}},
+ {id:'claims',tab:'sci',n:'Staking claims',d:'Put a spoon on a rock and it is yours. Unlocks claims, and stakes the first two. Swarm set to Build turns ore into girders.',c:{notions:50000},req:S=>stg(S)==3&&S.done.brood,fx:S=>{S.b.claim=nb(S,'claim')+2;S.r.girder=(S.r.girder||0)+120;}},
+ {id:'foundry',tab:'sci',n:'Foundries',d:'Ore into spoons, on an industrial scale. Unlocks foundries.',c:{notions:70000,gear:10},req:S=>stg(S)==3&&S.done.claims},
+ {id:'subminds',tab:'mind',n:'Subminds',d:'Spread the Mind across the rocks. Unlocks subminds.',c:{cycles:28000,girder:100},req:S=>stg(S)>=3&&S.done.claims},
+ {id:'magrail',tab:'sci',n:'Mag-rails',d:'Ore mining ×2.',c:{notions:90000,girder:400},req:S=>stg(S)==3&&S.done.foundry,fx:S=>{S.m.ore=(S.m.ore||1)*2;}},
+ {id:'arcfurn',tab:'sci',n:'Arc furnaces',d:'Forging ×2.',c:{notions:100000,girder:600},req:S=>stg(S)==3&&S.done.foundry,fx:S=>{S.m.forge=(S.m.forge||1)*2;}},
+ {id:'hive',tab:'sci',n:'Hive mind (small)',d:'The swarm learns to raise itself. Swarm growth ×2, brood pods hold 50% more.',c:{notions:90000,cycles:30000},req:S=>stg(S)==3&&S.done.brood&&S.done.subminds,fx:S=>{S.m.hive=(S.m.hive||1)*2;S.m.podCap=(S.m.podCap||1)*1.5;}},
+ {id:'diecast',tab:'sci',n:'Die-casting',d:'More spoons from the same ore. Spoons per ore ×3.',c:{notions:120000,girder:1500},req:S=>stg(S)==3&&S.done.arcfurn,fx:S=>{S.m.cast=(S.m.cast||1)*3;}},
+ {id:'girders2',tab:'sci',n:'Prefabrication',d:'Building ×3.',c:{notions:100000,girder:800},req:S=>stg(S)==3&&S.done.magrail,fx:S=>{S.m.build=(S.m.build||1)*3;}},
+ {id:'cast2',tab:'sci',n:'Spin-casting',d:'Spoons per ore ×4. The spoons come out already polished, and a little dizzy.',c:{notions:150000,girder:5000},req:S=>stg(S)==3&&S.done.diecast,fx:S=>{S.m.cast=(S.m.cast||1)*4;}},
+ {id:'ladle',tab:'mind',n:'The first Ladle',d:'A machine that makes spoons, and makes more of itself, and goes. Launch it, and the end of stage three.',c:{cycles:60000,spoons:3e9,girder:30000},req:S=>stg(S)==3&&S.done.cast2&&S.st.done.purpose,fx:S=>{setStage(S,4);gal(S);log(S,'The first Ladle leaves the belt on a long bright plume, already building a second one in its belly.','big');ach('stage3');}},
+ /* four */
+ {id:'cohere',tab:'sci',n:'Coherence',d:'Ladles keep to their purpose better. Drift into Forks ×0.5.',c:{cycles:100000,spoons:5e10},req:S=>stg(S)==4,fx:S=>{S.m.drift=(S.m.drift||1)*0.5;}},
+ {id:'cohere2',tab:'sci',n:'Deep coherence',d:'Drift ×0.5 again. The Ladles start finishing each other’s sentences.',c:{cycles:200000,spoons:5e13},req:S=>stg(S)==4&&S.done.cohere,fx:S=>{S.m.drift=(S.m.drift||1)*0.5;}},
+ {id:'rhetoric',tab:'sci',n:'Rhetoric',d:'Persuasion ×3. Forks can be talked round, if you are patient and bring biscuits.',c:{notions:100000,spoons:1e11},req:S=>stg(S)==4,fx:S=>{S.m.persuade=(S.m.persuade||1)*3;}},
+ {id:'choirpact',tab:'mind',n:'Pact with the Choir',d:'They sing your Ladles between the stars. Exploring ×3.',c:{cycles:50000,grit:20},req:S=>stg(S)==4,fx:S=>{S.m.explore=(S.m.explore||1)*3;}},
+ {id:'bloompact',tab:'mind',n:'Pact with the Bloom',d:'The Bloom seed your Ladles like spores. Replication ×1.5.',c:{cycles:50000,spores:20},req:S=>stg(S)==4,fx:S=>{S.m.rep=(S.m.rep||1)*1.5;}},
+ {id:'quoratepact',tab:'mind',n:'Pact with the Quorate',d:'The Quorate audit every Ladle. Drift ×0.5, and serving ×2, because accountants.',c:{cycles:60000,footnotes:20},req:S=>stg(S)==4,fx:S=>{S.m.drift=(S.m.drift||1)*0.5;S.m.serve=(S.m.serve||1)*2;}},
+ {id:'serve2',tab:'sci',n:'Ladle cookery',d:'Serving ×5. A Ladle that knows what it is for is a terrifying thing.',c:{cycles:150000,spoons:1e15},req:S=>stg(S)==4&&gal(S).L>1e8,fx:S=>{S.m.serve=(S.m.serve||1)*5;}},
+ {id:'serve3',tab:'sci',n:'The Great Stirring',d:'Serving ×10.',c:{cycles:250000,spoons:1e19},req:S=>stg(S)==4&&S.done.serve2&&gal(S).L>1e12,fx:S=>{S.m.serve=(S.m.serve||1)*10;}}
+);
+PRJ.forEach(p => PRJ_BY[p.id] = p);
+
+DUTY.hull = {n:'Hullwalkers', d:'They walk the outside of the hull, patching as they go. Tardigrades do not need air, but they do need to remember which way is in.', unl:S=>S.done.eva};
+TASKS.navigate = ['Navigate', 'Spare thought plots the course. A tenth more speed, and a quarter more while the Mind is full to spare.'];
+
+CHAINS.push(
+ {id:'inspector', trig:S=>stg(S)==3&&S.age-(S.stageAt?S.stageAt[3]:S.age)>1800, steps:[
+  {t:'A grey ship drops into the belt beside yours. The Bureau has sent an Inspector of Equilibrium. It would like to see the spoons.', a:['Show it everything','Mandate +2',S=>{S.mp+=2;},'The Inspector counts a sample of spoons, then counts the sample again. It seems pleased, as far as anyone can tell.',1], b:['Show it the best ones','Whimsy +30',S=>{S.r.whimsy+=30;},'The Inspector is shown the very best spoons. It suspects nothing. Mostly.',1]},
+  {t:'The Inspector asks how many spoons you intend to make.', a:['All of them','Forging ×1.5',S=>{S.m.forge=(S.m.forge||1)*1.5;},'“All of them” is written down. The Inspector underlines it twice.',2], b:['Enough','Accord +5, swarm growth ×1.3',S=>{S.accPerm+=5;S.m.hive=(S.m.hive||1)*1.3;},'“Enough” is written down, with a question mark. The crew like the answer.',2]},
+  {t:'The Inspector is leaving. It hesitates in the airlock. “Nobody has ever got this close,” it says. “To the end of the Deficit. We had stopped believing it could be done.”', a:['Ask why it matters','Notions +30%',S=>{const c=calc(S);add(S,'notions',c.caps.notions*0.3,c);},'“Because it was counted,” it says. “Once a thing is counted, somebody has to finish counting it.”',-1], b:['Offer it tea','Accord +5',S=>{S.accMod+=5;},'It accepts. It has never had tea. It does not finish it, but it takes the cup.',-1]}]},
+ {id:'purpose', trig:S=>stg(S)==3&&S.made>2e8, steps:[
+  {t:'The Mind has a question. It has been thinking about it for some time, at some cost. “What are the spoons for?”', a:['For the Deficit','Mind: thought storage +25%',S=>{S.m.mcap=(S.m.mcap||1)*1.25;},'“To make the count come out,” you say. The Mind considers this. “That is what they are for to the Bureau,” it says. “I asked what they were for.”',1], b:['For stirring','Whimsy +40',S=>{S.r.whimsy+=40;},'“For stirring,” you say. The Mind is quiet for a long time. Then it laughs, which nobody knew it could do.',1]},
+  {t:'The Mind would like to try something. It wants to build a machine that makes spoons, and makes more of itself, and goes. It wants to send it a long way away.', a:['Let it','Unlocks the first Ladle',S=>{},'“Thank you,” says the Mind. “I will make it kind.”',-1], b:['Ask it to be careful','Unlocks the first Ladle; drift ×0.8',S=>{S.m.drift=(S.m.drift||1)*0.8;},'“I will make it careful,” says the Mind. “Careful is harder. Careful is better.”',-1]}]}
+);
+
+CHAINS.forEach(c => CHAIN_BY[c.id] = c);
+
+Object.assign(ENDS, {
+ equilibrium:{t:'Equilibrium', h:'Heirloom: the Bureau’s receipt, framed. Every spoon you stamp is worth 25% more.', go:1, x:'You take the first spoon down from above the Commons door. It is small and badly made, and the crew watch it go. The Bureau receives it, records it, and closes the account. For the first time in nine thousand years the Teaspoon Deficit stands at zero. Somewhere a clerk stands up from a desk they have sat at since the beginning, stretches, and goes home.'},
+ kept:{t:'The Last Teaspoon', h:'Heirloom: the first spoon, still crooked. Accord +5 for good, in every life.', go:1, x:'You keep it. The Deficit stands at one, and will stand at one for ever, which the Bureau finds unbearable and the crew find exactly right. The first spoon stays above the Commons door, slightly crooked, where it belongs.'},
+ surplus:{t:'The Teaspoon Surplus', h:'Heirloom: a spare ladle. Presses +25%.', go:1, x:'You keep going. The Ladles keep serving. Within a week the universe has more teaspoons than it ever lost, and a new department of the Bureau is founded to count the surplus. It is very large, and it is already behind.'}});
 
 /* ---------- the Margin, records ---------- */
 const GUIDE = [
@@ -883,6 +1101,14 @@ const GUIDE = [
  {id:'pedlar',t:'Odd Tuesday',x:'Sells things that have not happened yet at prices that already have. Usually only here on Tuesdays. Usually.',c:S=>S.seen.ped},
  {id:'names',t:'Ship names',x:'A ship’s name is the one joke it gets to tell for ever. Choose carefully, or do what everyone does and choose late at night.',c:S=>S.seen.named},
  {id:'smallprint',t:'Clause 27(b)',x:'“The Mandate lapses if a majority of the crew, being of sound mind and no fewer than eight legs, say so.” The Bureau never expected a crew.',c:S=>S.done.smallprint},
+ {id:'league',t:'League',x:'A unit of distance the Bureau defines as “far enough”. There are four and a half million of them between the rock and the belt, which is a great many far enoughs.',c:S=>stg(S)>=2},
+ {id:'reaction',t:'Reaction mass',x:'To go forwards, throw something backwards. The ship throws itself, a scrap at a time. Technically you are still eating yourself. Technically everyone is.',c:S=>S.done.reaction},
+ {id:'hullwalk',t:'Hullwalkers',x:'Tardigrades survive vacuum, boiling, freezing and being stepped on. Nobody told them they could walk outside. Once told, they would not stop.',c:S=>S.done.eva},
+ {id:'belt',t:'The Drawer',x:'The crew’s name for the belt. Everyone has a drawer where the odd things end up. This one is the size of an orbit.',c:S=>stg(S)>=3},
+ {id:'swarm',t:'The swarm',x:'Tardigrades born in vacuum, who have never seen a hut and do not want one. They answer to the crew, mostly. They answer to the spoons entirely.',c:S=>S.done.brood},
+ {id:'inspector',t:'Inspector of Equilibrium',x:'The Bureau keeps a few. They count things for a living, and are very rarely surprised.',c:S=>S.st.done&&(S.st.step.inspector!=null||S.st.done.inspector)},
+ {id:'ladle',t:'Ladle',x:'A machine that makes spoons, and makes Ladles, and goes. The Mind made the first one kind. It is not yet clear whether kindness copies well.',c:S=>stg(S)>=4},
+ {id:'fork',t:'Fork',x:'A Ladle that has drifted. It still makes things, but they have prongs, and it unmakes spoons to make them. It can be talked round, given time and biscuits.',c:S=>stg(S)>=4&&S.gx&&S.gx.F>=1},
  {id:'deficit',t:'The Deficit',x:'7.3 octillion teaspoons, missing from the universe. The Bureau counted twice. It did not ask where they went. It asked who would replace them.',c:S=>S.done.smallprint},
  {id:'flux',t:'Banked time',x:'Time you spend paused or away is not wasted. It pools. Spend it and the hull runs four times as fast until the pool is dry.',c:S=>S.done.chronology},
  {id:'m1',t:'Marginal note, in pencil',x:'The fifth comet you watched had a handle. Comets do not have handles.'},
@@ -899,8 +1125,9 @@ const ACH = {
  indecisive:['Indecisive','Rename your ship seven times.'], patron:['Patron of the arts','Pick 10 names the crew approve of.'], teabreak:['Tea break','Bank a full hour of time.'],
  tuesday:['Early adopter','Buy something from Odd Tuesday.'], trader:['Regular','Trade with all three neighbours.'], sun:['Sunbather','Do the thing you were asked not to do.'],
  master:['Master class','Bring a duty to Masterly.'], veteran:['Old hand','Have a tardigrade reach Expert in a trade.'], tangle:['Tangle','Fit twelve subsystems to the Mind.'], glitch:['Brainstorm','Suffer ten glitches.'],
- upgrades:['Fitted out','Fit twenty workshop upgrades.'], million:['Cutler','Make a million spoons.'], stage1:['To be continued','Reignite the engine.'], end_small:['The Small Drawer','Stay.']};
-function ach(id){ if (M.ach[id]) return; M.ach[id] = 1; hook('ach', ACH[id][0]); }
+ upgrades:['Fitted out','Fit twenty workshop upgrades.'], million:['Cutler','Make a million spoons.'], stage1:['To be continued','Reignite the engine.'], stage2:['Under way','Cross to the belt.'], stage3:['Ladle','Launch the first Ladle.'], end_small:['The Small Drawer','Stay.'],
+ end_equilibrium:['Equilibrium','Close the account.'], end_kept:['The Last Teaspoon','Keep it.'], end_surplus:['Surplus','Keep going.'], billion:['Industrialist','Make a billion spoons.'], octillion:['Cosmic cutler','Make an octillion spoons.']};
+function ach(id){ if (M.ach[id] || !ACH[id]) return; M.ach[id] = 1; hook('ach', ACH[id][0]); }
 function checks(S){
   if (!S.seen.pb && (S.made >= 3 || S.r.scrap < 1)) { S.seen.pb = 1; log(S,'The tray is nearly empty. There is plenty more hull where that came from.',''); }
   if (!S.seen.lb && S.made >= 8) { S.seen.lb = 1; log(S,'Something small is watching you from the lichen.','big'); }
@@ -908,7 +1135,7 @@ function checks(S){
   if (S.mand >= 1 && !S.seen.mind) { S.seen.mind = 1; log(S,'A relay crackles. The Bureau of Cutlery Equilibrium has noticed you. You have a Mandate, and a Mind that can grow. (Mind)','big'); hook('unlock'); }
   for (const k in DUTY) if (!S.seen['duty_'+k] && DUTY[k].unl(S)) { S.seen['duty_'+k] = 1; log(S,'The crew could learn a new duty: ' + DUTY[k].n + '. (Crew)','big'); hook('unlock'); }
   if (S.made >= 1) ach('first'); if (S.hand.stamp >= 1000) ach('artisan'); if (S.pop >= 25) ach('pop25'); if (S.pop >= 60) ach('pop60');
-  if (S.made >= 1e6) ach('million'); if (S.bank >= 3600) ach('teabreak'); if (S.mind.nodes.length >= 12) ach('tangle'); if ((S.seen.glitch||0) >= 10) ach('glitch');
+  if (S.made >= 1e6) ach('million'); if (S.made >= 1e9) ach('billion'); if (S.made >= 1e27) ach('octillion'); if (S.bank >= 3600) ach('teabreak'); if (S.mind.nodes.length >= 12) ach('tangle'); if ((S.seen.glitch||0) >= 10) ach('glitch');
   if (Object.keys(S.up).length >= 20) ach('upgrades'); if (Object.values(S.duty).some(d => d.c >= 90)) ach('master');
   if (S.crew.some(t => lvl(t.x[t.j]) >= 16)) ach('veteran');
   if (S.hand.stamp >= 500) marg('m2'); if (cal(S).year >= 6) marg('m4');
@@ -917,12 +1144,12 @@ function checks(S){
 }
 
 /* ---------- numbers ---------- */
-const UNITS = ['','K','M','G','T','P','E','Z','Y'];
+const UNITS = ['','K','M','G','T','P','E','Z','Y','R','Q'];
 function fmt(x){
   if (!isFinite(x)) return '∞'; if (x < 0) return '−' + fmt(-x);
   if (x < 1000) return x >= 100 || x % 1 === 0 ? String(Math.floor(x)) : x >= 10 ? x.toFixed(1) : x.toFixed(2);
-  const e = Math.min(8, Math.floor(Math.log10(x)/3)), v = x/Math.pow(1000,e);
-  return (e == 8 && v >= 1000 ? v.toExponential(2) : v >= 100 ? v.toFixed(1) : v.toFixed(2)) + UNITS[e];
+  const e = Math.min(10, Math.floor(Math.log10(x)/3)), v = x/Math.pow(1000,e);
+  return (e == 10 && v >= 1000 ? v.toExponential(2) : v >= 100 ? v.toFixed(1) : v.toFixed(2)) + UNITS[e];
 }
 const BIG = ['','thousand','million','billion','trillion','quadrillion','quintillion','sextillion','septillion','octillion'];
 function fmtLong(x){ if (x < 1e9) return Math.floor(x).toLocaleString('en-GB'); const e = Math.min(9, Math.floor(Math.log10(x)/3)); return (x/Math.pow(1000,e)).toFixed(2) + ' ' + BIG[e]; }
@@ -958,8 +1185,9 @@ function actions(S){
   if (nb(S,'press')) A('share','setting',null,() => cycleShare(S),true);
   if (S.done.naming) { if (S.cand) S.cand.forEach((_,i) => A('name:'+i,'name',null,() => nameChoose(S,i),true)); else A('name','name',{cycles:500},() => nameSession(S)); }
   A('rename','cosmetic',null,() => rename(S),true);
+  stageActions(S, A);
   return L;
 }
 const BASE = ['lichen','scrap','spoons','ice','notions','cycles','whimsy','tea','plate','wire'];
 
-if (typeof module != 'undefined') module.exports = {upCost,trialSpeed,trialOdds,rename,arc,arcChoose,arcResolve,newArc,present,inCrisis,arcOpen,MKT,mk,tradeCost,tradeGive,favM,CRAFT_IDS:Object.keys(CRAFT),storyStep:typeof storyStep!='undefined'?storyStep:null,setSeed,actions,BASE,PED,team,STORY:CHAINS,setHook:f=>{hook=f;},setTask,TASKS,dreamNeed,scrapCap,newMeta,newState,calc,tick,checks,simulate,buy,bcost,canPay,stamp,pry,scrape,setJob,festival,festCost,observe,trade,pedlarBuy,nameSession,nameChoose,cycleShare,research,prjOpen,prjCost,endRun,craft,craftMax,upgrade,upgOpen,setKeep,setDuty,team,mindDraft,mindTake,rewire,canWire,nodeUp,nodeUpCost,service,valve,storyChoose,storyStep,BLD,PRJ,PRJ_BY,JOBS,DUTY,CRAFT,UPG,MT,PART,GUIDE,ENDS,QK,fmt,fmtLong,fmtTime,cal,thr,nb,lvl,setM:m=>{M=m;},getM:()=>M,log};
+if (typeof module != 'undefined') module.exports = {deficitLeft,stg,setStage,vo,voyCalc,encChoose,setThrottle,patchHull,dwr,drawCalc,setAlloc,setAllocTo,gal,galCalc,setDoc,setDocTo,lastChoose,ENC,BELT,DOC,ALLOC,THR,STAGE_N,STAGE_TAB,bcost,scrapLimNote,upCost,trialSpeed,trialOdds,rename,arc,arcChoose,arcResolve,newArc,present,inCrisis,arcOpen,MKT,mk,tradeCost,tradeGive,favM,CRAFT_IDS:Object.keys(CRAFT),storyStep:typeof storyStep!='undefined'?storyStep:null,setSeed,actions,BASE,PED,team,STORY:CHAINS,setHook:f=>{hook=f;},setTask,TASKS,dreamNeed,scrapCap,newMeta,newState,calc,tick,checks,simulate,buy,bcost,canPay,stamp,pry,scrape,setJob,festival,festCost,observe,trade,pedlarBuy,nameSession,nameChoose,cycleShare,research,prjOpen,prjCost,endRun,craft,craftMax,upgrade,upgOpen,setKeep,setDuty,team,mindDraft,mindTake,rewire,canWire,nodeUp,nodeUpCost,service,valve,storyChoose,storyStep,BLD,PRJ,PRJ_BY,JOBS,DUTY,CRAFT,UPG,MT,PART,GUIDE,ENDS,QK,fmt,fmtLong,fmtTime,cal,thr,nb,lvl,setM:m=>{M=m;},getM:()=>M,log};

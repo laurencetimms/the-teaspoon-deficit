@@ -65,6 +65,16 @@ function tension(results){
     '<div class="scroll"><table><thead><tr><th>Route</th><th>Lives</th><th>Midpoint at</th><th>Crisis lasted</th><th>Peak tension</th><th>Crew lost (median)</th><th>Quotas met / missed</th><th>Resolved</th><th>Engine at</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 
+/* the four stages: when each player type reached each stage, and how lives ended */
+function stages(results){
+  const by = {}; for (const R of results) (by[R.label] = by[R.label] || []).push(R);
+  let rows = '';
+  for (const k in by) { const rs = by[k], cas = rs[0].player == 'casual';
+    const at = n => { const v = rs.map(R => n == 'end' ? (R.ending ? R.tEnd : null) : (R.stageAt||{})[n]).filter(x => x != null); return v.length ? (cas ? days(med(v)) : hrs(med(v))) + (v.length < rs.length ? ' (' + v.length + '/' + rs.length + ')' : '') : '—'; };
+    const ends = {}; rs.forEach(R => { const e = R.ending || 'none (stage ' + (R.stage||1) + ')'; ends[e] = (ends[e]||0) + 1; });
+    rows += '<tr><td><b>' + esc(k) + '</b></td><td class="n">' + at(2) + '</td><td class="n">' + at(3) + '</td><td class="n">' + at(4) + '</td><td class="n">' + at('end') + '</td><td>' + Object.entries(ends).map(([e,n]) => esc(e) + ' ×' + n).join(', ') + '</td></tr>'; }
+  return '<p class="note">Median game time at which each stage began, and how lives ended. Casual players are in days of real time; others in hours of game time.</p><div class="scroll"><table><thead><tr><th>Player</th><th>Stage 2 began</th><th>Stage 3 began</th><th>Stage 4 began</th><th>Ending at</th><th>Endings</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
 function write(file, meta, results){
   const byP = {}; for (const R of results) (byP[R.player] = byP[R.player] || []).push(R);
   /* summary */
@@ -145,7 +155,8 @@ table.narrow{max-width:560px}
 <p class="lede">Each life is a different kind of player making moves from the game's own list of legal moves. ${results.reduce((a,R) => a + R.flags.length, 0)} findings across ${Object.keys(byP).length} player types. Every finding carries a save code: paste it into the game (Menu, then Copy or load a save code) to stand at that moment.</p>
 <p class="meta">${esc(meta.when.slice(0,16).replace('T',' '))} UTC · ran in ${meta.secs}s</p></header>
 <section><h2>Players</h2><div class="scroll">${sum}</div><p class="note">The line in the last column is how many new things a player could choose between, over the life. Flat at zero means nothing to decide.</p></section>
-<section><h2>The three acts</h2><p class="note">Median tension over a life, for each answer to the Bureau. Tension is how bad the crisis is right now: cold, hunger and drift on one route; unrest, missed quotas and the growing quota on the other. It should be near zero in Act 1, climb through Act 2, and fall away once the crisis is resolved.</p>${tension(results)}</section>
+<section><h2>The four stages</h2>${stages(results)}</section>
+<section><h2>The three acts (stage one)</h2><p class="note">Median tension over a life, for each answer to the Bureau. Tension is how bad the crisis is right now: cold, hunger and drift on one route; unrest, missed quotas and the growing quota on the other. It should be near zero in Act 1, climb through Act 2, and fall away once the crisis is resolved.</p>${tension(results)}</section>
 <section><h2>Findings</h2>${finds}</section>
 <section><h2>Routes through the game</h2><p class="note">One row per life. Each dot is the first time something new appeared; triangles are findings. Hover for detail.</p><div class="legend">${legend}</div><div class="scroll">${lanes(results, false)}</div>${byP.casual ? '<p class="note">Casual players, in days of real time:</p><div class="scroll">' + lanes(results, true) + '</div>' : ''}</section>
 ${ab ? '<section><h2>Story choices</h2>' + ab + '</section>' : ''}

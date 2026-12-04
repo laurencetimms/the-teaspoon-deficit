@@ -2,6 +2,15 @@
 
 Things agreed but not built yet. Newest first within each section.
 
+## Stages two to four *(built, 4 Dec, version 2.0)*
+
+Playable to the end for testers, rougher than stage one. Known gaps, if Laurence comes back to it:
+- Stage two encounters are one-off cards; no chains. The sky in the header still shows the rock.
+- Stage three's swarm is a number, not crew: it does not learn, and the Inspector and purpose chains are short.
+- Stage four is mostly a doctrine to tune; Forks are a mild hazard. The pacts are single projects, not relationships.
+- Stage-one systems (petitions, trade, Mind tasks) carry on in later stages without adapting to them.
+- The harness bots know a sensible policy for each stage; nobody has played stages two to four by hand yet.
+
 ## Three acts for stage one *(built, 19 Nov)*
 
 - Act 1: the first spoon, rising action, and the Mind's growing worry about each colder Aphelion.

@@ -4,14 +4,14 @@ const h = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e
 const btn = (cls, txt, fn) => { const b = h('button', cls, txt); b.type = 'button'; if (fn) b.onclick = fn; return b; };
 let S, C, cur = 'hull', ups = [], fixed = [], sig = '', tabSig = '', buyQ = 1, jobQ = 1, openK = {}, showDone = false, pulseV = 0, needEnd = false, logSeen = null;
 let opt = {sound:0, calm:0}, main, loadedT = 0, mindCv = null;
-const SAVE_KEY = 'tsd2.save', VERSION = '1.6.1', BUILD = 'Stage one \u00b7 version ' + VERSION + ' \u00b7 19 Nov 2026';
+const SAVE_KEY = 'tsd2.save', VERSION = '2.0', BUILD = 'Stage one \u00b7 version ' + VERSION + ' \u00b7 19 Nov 2026';
 const U = fn => { ups.push(fn); fn(); };
 const setT = (el, t) => { if (el._t !== t) { el._t = t; el.textContent = t; } };
 const setD = (el, k, v) => { if (el.dataset[k] !== v) el.dataset[k] = v; };
 const fmt3 = x => { if (!isFinite(x)) return '∞'; if (x < 0) return '−' + fmt3(-x); if (x < 1000) return x >= 100 || x % 1 === 0 ? String(Math.floor(x)) : x >= 10 ? x.toFixed(1) : x.toFixed(2); const e = Math.min(8, Math.floor(Math.log10(x)/3)), v = x/Math.pow(1000,e); return (v >= 1000 ? v.toExponential(1) : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + UNITS[e]; };
 const qn = () => buyQ == 'max' ? 500 : buyQ;
 const act = fn => e => { if (S.paused) { toast('Paused. Tap Resume to carry on.'); return; } S.here = S.age; const j0 = JR ? jSig() : null; fn(); S.acts = (S.acts||0) + 1; checks(S); if (j0) jTap(jLabel(e), j0); frameUI(); };
-const RNAME = {lichen:'lichen', scrap:'scrap', spoons:'spoons', ice:'ice', notions:'notions', cycles:'thought', whimsy:'whimsy', plate:'plate', wire:'wire', spring:'springs', duct:'ducting', gear:'gears', lens:'lenses', ledger:'ledgers', tea:'tea', grit:'grit', spores:'spores', footnotes:'footnotes'};
+const RNAME = {lichen:'lichen', scrap:'scrap', spoons:'spoons', ice:'ice', notions:'notions', cycles:'thought', whimsy:'whimsy', plate:'plate', wire:'wire', spring:'springs', duct:'ducting', ore:'ore', girder:'girders', gear:'gears', lens:'lenses', ledger:'ledgers', tea:'tea', grit:'grit', spores:'spores', footnotes:'footnotes'};
 
 function costState(c){ let st = ''; for (const r in c) if ((S.r[r]||0) < c[r] - 1e-9) { if (c[r] > capOf(S,C,r)) return 'cap'; st = 'no'; } return st; }
 function costEl(fn){
@@ -43,6 +43,7 @@ const jobMode = el => seg(el, 'Each tap moves', [[1,'1'],[5,'5'],[10,'10'],['max
 const anyStory = () => !!S.st.cur;
 const TABS = [
  {id:'hull',n:'Hull',show:()=>1,badge:()=>0},
+ {id:'out',get n(){ return STAGE_TAB[stg(S)] || 'Out there'; },show:()=>stg(S)>=2,badge:()=>(stg(S)==2&&vo(S).enc!=null)||(stg(S)==4&&!!gal(S).last&&!S.ended)},
  {id:'shop',n:'Workshop',show:()=>nb(S,'bench')>=1,badge:()=>!S.trial&&upgOpen(S).some(u=>canPay(S,upCost(S,u.id)))},
  {id:'crew',n:'Crew',show:()=>S.seen.crew,badge:anyStory},
  {id:'sci',n:'Science',show:()=>nb(S,'nook')>=1,badge:()=>prjOpen(S,'sci').some(p=>canPay(S,prjCost(S,p)))},
@@ -89,11 +90,63 @@ R.hull = el => {
     el.append(row);
   }
   if (Object.values(S.b).some(v => v >= 5)) buyMode(el);
-  for (const id in BLD) { const d = BLD[id]; if (!d.req(S)) continue;
+  for (const id in BLD) { const d = BLD[id]; if (!d.req(S) || d.st) continue;
     const fit = fittedOn(id);
     el.append(item('b_'+id, {title:() => d.n + ' (' + nb(S,id) + ')', sub: fit.length ? () => 'Upgraded: ' + fit.join(', ') : null, act:() => buy(S,id,qn()), cost:() => buy1cost(S,id), desc:d.d,
-      more:dd => { const e = h('p','eff'); U(() => setT(e, 'Each: ' + effText(id) + '.')); dd.insertBefore(e, dd.children[1] || null); const pn = h('p','note'); U(() => { const raw = bcost(S,id,1,true); setT(pn, raw.scrap && raw.scrap > buy1cost(S,id).scrap + 1 ? 'You cannot store ' + fmt(raw.scrap) + ' scrap, so the part over 40% of your store is asked in plate instead, 50 scrap to a plate. (Smelters take everything above half.)' : ''); }); dd.append(pn); }})); }
+      more:dd => { const e = h('p','eff'); U(() => setT(e, 'Each: ' + effText(id) + '.')); dd.insertBefore(e, dd.children[1] || null); const pn = h('p','note'); U(() => { const raw = bcost(S,id,1,true); setT(pn, raw.scrap && raw.scrap > buy1cost(S,id).scrap + 1 ? 'This would take ' + fmt(raw.scrap) + ' scrap, so the part ' + scrapLimNote(S) : ''); }); dd.append(pn); }})); }
 };
+
+/* ---------- stages two to four: the stage's own tab ---------- */
+const bldItem = id => { const d = BLD[id]; return item('b_'+id, {title:() => d.n + ' (' + nb(S,id) + ')', act:() => buy(S,id,qn()), cost:() => buy1cost(S,id), desc:d.d, eff:'Each: ' + d.e + '.'}); };
+const pct = x => Math.round(100*x) + '%';
+SIG.out = () => [stg(S), Object.keys(BLD).filter(k => BLD[k].st && BLD[k].req(S)).join(), S.stage == 2 && vo(S).enc, S.stage == 2 && vo(S).arrived, S.stage == 2 && S.done.throttle, S.stage == 4 && !!gal(S).last, S.ended].join('|');
+R.out = el => {
+  const n = stg(S);
+  if (n == 2) {
+    const v = vo(S);
+    note(el, () => { const V = voyCalc(S, C); return v.arrived ? 'You are in the belt. Make orbit (in the Mind tab) when you are ready.' : fmtLong(BELT - v.d) + ' leagues to the belt · ' + fmt(V.spd) + ' leagues a second' + (V.spd > 0 ? ' · about ' + fmtTime((BELT - v.d)/V.spd) + ' to go' : ''); }).className = 'lede';
+    meter(el, () => v.d/BELT, 'voy');
+    note(el, () => { const V = voyCalc(S, C); return 'Hull ' + Math.round(v.hull) + '%' + (V.fix > 0 ? ' · being patched' : '') + (v.hull < 50 ? ' · the damage is slowing you down' : '') + (v.hull < 25 ? ' · breaches likely' : '') + '. Burning ' + fmt(V.burn) + ' scrap a second' + (V.fuel < 1 && v.thr > 0 ? ', and short of it' : '') + '.'; });
+    meter(el, () => v.hull/100, 'hull');
+    seg(el, 'Throttle', THR.map((t, i) => [i, t[0]]).filter(([i]) => i < 2 || S.done.throttle), () => v.thr, i => act(() => setThrottle(S, i))());
+    const ph = h('div','hands'), pb = btn('hand'); pb.append(h('span','ht','Patch the hull'), h('span','hs','25 plate → +3%')); pb.onclick = act(() => patchHull(S)); ph.append(pb); el.append(ph);
+    if (v.enc != null) { const e = ENC[v.enc]; head(el, 'Something ahead'); el.append(h('p','note', e.t));
+      const o = h('div','opts'); [e.a, e.b].forEach((x, i) => { const b = btn('opt'); b.append(h('b','',x[0]), h('span','',x[1])); b.onclick = act(() => encChoose(S, i)); o.append(b); }); el.append(o); }
+    head(el, 'The ship');
+    if (!Object.keys(BLD).some(k => BLD[k].st == 2 && BLD[k].req(S))) note(el, () => 'Nothing to build out here yet. Science has the research for the voyage: thrusters, sails, patch bays, grow lamps.');
+  }
+  if (n == 3) {
+    const W = dwr(S);
+    note(el, () => { const D = drawCalc(S, C); return 'Swarm ' + fmt(W.sw) + ' of ' + fmt(D.swCap) + ' · ore ' + fmt(D.ore) + '/s mined · ' + fmt(D.spoons) + ' spoons a second from the foundries · girders ' + fmt(D.girder) + '/s.'; }).className = 'lede';
+    if (nb(S,'pod')) { meter(el, () => W.sw/Math.max(1, drawCalc(S, C).swCap), 'swarm');
+      head(el, 'The swarm');
+      note(el, () => 'Every swarm tardigrade does one of three things. Mining needs claims; forging needs foundries; building turns ore into girders, which everything out here is made of.');
+      for (const k of ALLOC) { const row = h('div','ctl'), lab = h('span','ctl-l'), g = h('div','seg');
+        g.append(btn('', '−', act(() => setAlloc(S, k, -0.1))), btn('', '+', act(() => setAlloc(S, k, 0.1)))); row.append(lab, g); el.append(row);
+        U(() => setT(lab, {mine:'Mine', forge:'Forge', build:'Build'}[k] + ' ' + pct(W.a[k]))); } }
+    head(el, 'The Drawer');
+  }
+  if (n == 4) {
+    const g = gal(S);
+    note(el, () => { const G2 = galCalc(S); return fmt(g.L) + ' Ladles across ' + fmt(g.sys) + ' star systems · ' + fmt(G2.serve) + ' spoons a second' + (g.F >= 1 ? ' · ' + fmt(g.F) + ' Forks, unmaking ' + fmt(G2.unmake) + ' a second' : '') + '.'; }).className = 'lede';
+    note(el, () => { const l = deficitLeft(S); return l == 1 ? 'The Deficit: one teaspoon. Exactly one.' : l == 0 ? 'The Deficit: none. The account is closed.' : 'The Deficit: ' + fmtLong(l) + ' teaspoons to go.'; });
+    meter(el, () => Math.log10(Math.max(1, S.made))/Math.log10(DEFICIT), 'deficit');
+    head(el, 'Doctrine');
+    note(el, () => 'How the Ladles spend themselves. Replicating fills the systems you have; exploring finds more; serving makes spoons; persuading talks Forks round. ' + (galCalc(S).room < 0.1 ? 'The known systems are nearly full: explore.' : ''));
+    for (const k of DOC) { const row = h('div','ctl'), lab = h('span','ctl-l'), gg = h('div','seg');
+      gg.append(btn('', '−', act(() => setDoc(S, k, -0.1))), btn('', '+', act(() => setDoc(S, k, 0.1)))); row.append(lab, gg); el.append(row);
+      U(() => setT(lab, DOC_N[k] + ' ' + pct(g.a[k]))); }
+    if (g.last && !S.ended) { head(el, 'The last teaspoon'); el.append(btn('chip wide','Read the Bureau’s final account', () => showDispatch(S.arc.files.find(f => f.id == 'last')))); }
+  }
+  for (const id in BLD) { const d = BLD[id]; if (d.st && d.req(S)) el.append(bldItem(id)); }
+};
+function showStageIntro(n){
+  save(true);
+  const T = {2:['Stage two','Under Way','For the first time in nine thousand years the hull shudders under its own power. The rock falls away. Ahead, four and a half million leagues ahead, is the belt. The engine eats scrap: the faster you go, the hungrier it is. The hull will wear. The Voyage tab has the throttle.'],
+             3:['Stage three','The Drawer','The belt: thousands of rocks, turning in a dim light, every one of them made of something you could make spoons out of. Tardigrades do not need air. Breed a swarm, stake claims, build foundries. The Drawer tab has the swarm.'],
+             4:['Stage four','Equilibrium','The first Ladle has gone. It makes spoons, and it makes Ladles, and they go further. Somewhere out there the Deficit has started, very slowly, to go down. The Galaxy tab has their doctrine.']}[n];
+  sheet((el, close) => { el.append(h('p','pt', T[0]), h('h2','end-t', T[1]), h('p','end-x', T[2]), h('p','note','Awake ' + fmtTime(S.age) + ' · ' + fmtLong(S.made) + ' spoons · ' + S.pop + ' tardigrades.'), btn('chip wide','Onward', () => { close(); cur = 'out'; tabSig = ''; frameUI(); })); }, true);
+}
 
 /* ---------- Workshop ---------- */
 SIG.shop = () => [Object.keys(CRAFT).filter(k => CRAFT[k].req(S)).join(), upgOpen(S).map(u => u.id).join(), showDone, !!S.duty.craft && team(S,'craft').length > 0].join('|');
@@ -307,16 +360,19 @@ R.rec = el => {
 };
 
 /* ---------- the Bureau's dispatches, and the crisis ---------- */
-const STAMP = {directive:'Action required', quota:'In force', reprimand:'Collected', nominal:'Noted', amend:'Suspended'};
+const STAMP = {last:'Final', directive:'Action required', quota:'In force', reprimand:'Collected', nominal:'Noted', amend:'Suspended'};
 function memoRef(f){ const sl = seasonLen(S), y = Math.floor(f.a/(4*sl)); return 'Ref. ' + f.id.toUpperCase() + '/' + (y + 1) + ' · filed in year ' + y; }
 function showDispatch(f){
-  const a = S.arc, asking = f.ask && a.ph == 1;
+  const a = S.arc, last = f.id == 'last', asking = f.ask && (last ? !!gal(S).last && !S.ended : a.ph == 1);
   sheet((el, close) => {
     el.classList.add('memo');
     el.append(h('p','lh','Bureau of Cutlery Equilibrium'), h('p','ref', memoRef(f)), h('h2','', f.t));
     f.x.split('\n\n').forEach(p => el.append(h('p','mx', p)));
     el.append(h('div','stamp' + (asking ? ' red' : ''), STAMP[f.id] || 'Filed'));
-    if (asking) {
+    if (asking && last) { const o = h('div','opts');
+      [['give','Give them the first spoon','Close the account. The Deficit is zero.'],['keep','Keep it','The Deficit stays at one teaspoon, for ever.'],['more','Keep going','Never mind the account. Keep serving.']].forEach(([k, t, x]) => { const b = btn('opt'); b.append(h('b','',t), h('span','',x)); b.onclick = act(() => { lastChoose(S, k); close(); }); o.append(b); });
+      el.append(o, btn('chip wide','Decide later', close)); }
+    else if (asking) {
       const o = h('div','opts');
       const b1 = btn('opt'); b1.append(h('b','','Obey the Bureau'), h('span','','Burn half your scrap, plate and wire, and some of the huts. The orbit holds, and a quota of spoons follows.'));
       const b2 = btn('opt'); b2.append(h('b','','Trust the crew'), h('span','','Keep everything. Each year grows longer and colder until you find a way to correct course yourselves.'));
@@ -428,8 +484,8 @@ function showJournal(){
 }
 
 /* ---------- fixed chrome ---------- */
-const ALLRES = ['lichen','scrap','spoons','ice','notions','cycles','whimsy','plate','wire','spring','duct','gear','lens','ledger','tea','grit','spores','footnotes'];
-const TABRES = {hull:['lichen','scrap','spoons','ice','plate'], shop:['scrap','plate','wire','spring','duct','gear','lens','ledger','tea'], crew:['lichen','tea','spoons','whimsy'],
+const ALLRES = ['lichen','scrap','spoons','ice','notions','cycles','whimsy','plate','wire','spring','duct','gear','lens','ledger','tea','grit','spores','footnotes','ore','girder'];
+const TABRES = {get out(){ return [null, null, ['scrap','plate','spoons','lichen','wire'], ['ore','girder','spoons','lichen','cycles'], ['spoons','cycles','notions']][stg(S)] || ['spoons']; }, hull:['lichen','scrap','spoons','ice','plate'], shop:['scrap','plate','wire','spring','duct','gear','lens','ledger','tea'], crew:['lichen','tea','spoons','whimsy'],
   sci:['notions','plate','lens','ledger','spores','footnotes'], mind:['cycles','whimsy','notions','plate','gear'], trade:['spoons','tea','ledger','grit','spores','footnotes'],
   time:['lichen','scrap','spoons','notions','cycles'], margin:['lichen','scrap','spoons','notions','cycles'], rec:['lichen','scrap','spoons','notions','cycles']};
 const resUnlocked = r => r == 'lichen' || r == 'scrap' || (r == 'spoons' && S.made >= 1) || (r == 'ice' && (S.r.ice > 0 || S.done.condense)) || (r == 'notions' && nb(S,'nook') >= 1) || (r == 'cycles' && S.seen.mind) || (r == 'whimsy' && (S.r.whimsy >= 0.5 || S.done.apology)) || (CRAFT[r] && (CRAFT[r].req(S) || S.r[r] > 0)) || ((r == 'grit' || r == 'spores' || r == 'footnotes') && (S.r[r] > 0 || nb(S,'antenna') >= 1));
@@ -448,7 +504,7 @@ function flows(r){ const c = C, m = S.m, f = [], aph = c.cal.i == 2;
   if (r == 'plate') { if (c.smelt && S.r.scrap > c.caps.scrap*0.5) add('Smelters', c.smelt/50); if (c.mill) add('Drawing mills', -c.mill*0.03); }
   if (r == 'wire' && c.mill) add('Drawing mills', c.mill*0.015);
   return f; }
-const ORIGIN = {duct:'Crimped from plate and wire in the Workshop. Built into cold-air vents, which cool the Mind.', whimsy:'Leaks from a full Mind and from bards (three times as much once they know Work songs). Spent on odd projects, latitude and the pedlar.', plate:'Hammered from scrap in the Workshop, or sweated out by smelters.', wire:'Drawn from plate in the Workshop or by drawing mills.', spring:'Coiled from wire in the Workshop.', gear:'Cut in the Workshop from plate and springs.', lens:'Ground from ice and grit in the Workshop.', ledger:'Pressed from plate and notions in the Workshop. The Quorate want them.', tea:'Brewed by kettle-houses or by hand in the Workshop. The crew drink it constantly.', grit:'Only the Gravel Choir have it. Hail them from the Trade tab.', spores:'Only the Slow Bloom have them.', footnotes:'Only the Quorate sell them, for ledgers.', spoons:'Stamped from scrap by hand, by presses and by the rota.', cycles:'Thought. The Mind makes it; projects and the naming committee spend it.'};
+const ORIGIN = {ore:'Mined from your claims in the belt by the swarm. Foundries turn it into spoons; builders turn it into girders.', girder:'Ore, bent into shape by the swarm. Everything in the belt is built of girders.', duct:'Crimped from plate and wire in the Workshop. Built into cold-air vents, which cool the Mind.', whimsy:'Leaks from a full Mind and from bards (three times as much once they know Work songs). Spent on odd projects, latitude and the pedlar.', plate:'Hammered from scrap in the Workshop, or sweated out by smelters.', wire:'Drawn from plate in the Workshop or by drawing mills.', spring:'Coiled from wire in the Workshop.', gear:'Cut in the Workshop from plate and springs.', lens:'Ground from ice and grit in the Workshop.', ledger:'Pressed from plate and notions in the Workshop. The Quorate want them.', tea:'Brewed by kettle-houses or by hand in the Workshop. The crew drink it constantly.', grit:'Only the Gravel Choir have it. Hail them from the Trade tab.', spores:'Only the Slow Bloom have them.', footnotes:'Only the Quorate sell them, for ledgers.', spoons:'Stamped from scrap by hand, by presses and by the rota.', cycles:'Thought. The Mind makes it; projects and the naming committee spend it.'};
 function showStore(r){
   sheet((el, close) => {
     const cap = capOf(S,C,r), f = flows(r), net = f.reduce((a,x) => a + x[1], 0);
@@ -494,10 +550,11 @@ function drawTop(){
   const sh = resShown(); for (const f of fixed) f(sh);
   drawShip();
   const cl = C.cal, sn = SEASONS[cl.i];
-  setT($('date'), S.done.calendar ? 'Year ' + cl.year + ' · ' + sn.n + (sn.w ? ' (' + sn.w + ')' : '') + ', day ' + cl.day : 'Day ' + (Math.floor(S.age/DAY) + 1) + (S.seen.aph || cl.i ? ' · ' + sn.n : ''));
+  if (stg(S) >= 2) setT($('date'), STAGE_N[stg(S)] + ' · day ' + (Math.floor((S.age - ((S.stageAt||{})[stg(S)]||0))/DAY) + 1)); else setT($('date'), S.done.calendar ? 'Year ' + cl.year + ' · ' + sn.n + (sn.w ? ' (' + sn.w + ')' : '') + ', day ' + cl.day : 'Day ' + (Math.floor(S.age/DAY) + 1) + (S.seen.aph || cl.i ? ' · ' + sn.n : ''));
   arcBar();
-  setT($('count'), fmtLong(S.made)); setT($('count-l'), S.made == 1 ? 'spoon made' : 'spoons made');
-  const df = $('deficit'); if (df.hidden === !!S.done.smallprint) df.hidden = !S.done.smallprint; if (S.done.smallprint) setT(df, 'Deficit ' + fmtLong(Math.max(0, DEFICIT - S.made)));
+  setT($('count'), fmtLong(S.made));
+  { const lc = S.made >= 1e9, v = $('view'); if (v.classList.contains('longc') !== lc) v.classList.toggle('longc', lc); } setT($('count-l'), S.made == 1 ? 'spoon made' : 'spoons made');
+  const df = $('deficit'); if (df.hidden === !!S.done.smallprint) df.hidden = !S.done.smallprint; if (S.done.smallprint) setT(df, 'Deficit ' + fmtLong(deficitLeft(S)));
   setT($('pause'), S.paused ? 'Resume' : S.flux && S.bank > 0 ? '×4' : 'Pause'); $('app').classList.toggle('paused', !!S.paused);
   const ob = $('observe'); ob.disabled = !(S.comet > 0); ob.classList.toggle('live', S.comet > 0);
   const last = S.log[S.log.length - 1];
@@ -514,7 +571,7 @@ function frameUI(){
   drawTop();
   if (S.arc && S.arc.unread > 0 && !document.querySelector('.back')) { const a = S.arc, f = a.files[a.files.length - a.unread]; a.unread--; if (f) showDispatch(f); }
   if (needEnd) { needEnd = false; showEnd(); }
-  if (S.seen.stage2 && !S.seen.stage2shown) { S.seen.stage2shown = 1; showStageEnd(); }
+  if (!document.querySelector('.back')) for (const k of [2,3,4]) if (stg(S) >= k && !S.seen['stagei' + k]) { S.seen['stagei' + k] = 1; showStageIntro(k); break; }
 }
 
 /* ---------- toasts, sound, sheets ---------- */

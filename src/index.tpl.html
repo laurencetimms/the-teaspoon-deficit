@@ -55,6 +55,7 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px so
 #count-l{font:13px var(--serif);color:#cfd8d1}
 .vr{right:12px;bottom:8px;text-align:right;font:11px/1.5 var(--mono);color:#cfd8d1;pointer-events:none;max-width:55%}
 #deficit{color:#ffc48a}
+#view.longc .vr{bottom:auto;top:56px}   /* a long count needs the whole width: the deficit moves up under the buttons */
 #date{top:34px;left:12px;font:11px var(--mono);color:#cfd8d1;pointer-events:none}
 .paused #view::after{content:"PAUSED";position:absolute;inset:0;display:grid;place-items:center;background:#000a;font:600 14px var(--mono);letter-spacing:.4em;pointer-events:none}
 
